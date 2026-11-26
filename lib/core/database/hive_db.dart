@@ -1,5 +1,6 @@
 import 'package:hive_flutter/hive_flutter.dart';
 import '../models/notification_model.dart';
+import '../services/supabase_service.dart';
 import '../../features/home/domain/models/cart_model.dart';
 import '../../features/home/domain/models/order_model.dart';
 import '../../features/home/domain/models/product_model.dart';
@@ -360,6 +361,7 @@ class HiveDb {
       'province': province,
       'city': city,
       'phone': phone,
+      'isEmailVerified': false,
       'isPhoneVerified': false,
       'voucher': 20000,
       'walletBalance': 0.0,
@@ -604,20 +606,25 @@ class HiveDb {
     await usersBox.delete(email);
   }
 
-  Future<void> markPhoneVerified(String email) async {
+  Future<void> markEmailVerified(String email) async {
     final raw = usersBox.get(email);
     if (raw == null || raw is! Map) return;
     final data = Map<String, dynamic>.from(raw);
+    data['isEmailVerified'] = true;
     data['isPhoneVerified'] = true;
     await usersBox.put(email, data);
   }
 
-  bool isPhoneVerified(String email) {
+  bool isEmailVerified(String email) {
     final raw = usersBox.get(email);
     if (raw == null || raw is! Map) return false;
     final data = Map<String, dynamic>.from(raw);
-    return data['isPhoneVerified'] == true;
+    return data['isEmailVerified'] == true || data['isPhoneVerified'] == true;
   }
+
+  Future<void> markPhoneVerified(String email) => markEmailVerified(email);
+
+  bool isPhoneVerified(String email) => isEmailVerified(email);
 
   Future<String> resetPassword(String email) async {
     final raw = usersBox.get(email);
@@ -666,16 +673,20 @@ class HiveDb {
 
   Future<void> saveProduct(ProductModel product) async {
     await productsBox.put(product.id, product);
+    SupabaseService.upsertProduct(product);
   }
 
   Future<void> deleteProduct(String id) async {
     await productsBox.delete(id);
+    SupabaseService.deleteProduct(id);
   }
 
   Future<void> toggleProductActive(String id) async {
     final product = productsBox.get(id);
     if (product != null) {
-      await productsBox.put(id, product.copyWith(isActive: !product.isActive));
+      final updated = product.copyWith(isActive: !product.isActive);
+      await productsBox.put(id, updated);
+      SupabaseService.upsertProduct(updated);
     }
   }
 
@@ -713,6 +724,7 @@ class HiveDb {
 
   Future<void> saveOrder(OrderModel order) async {
     await ordersBox.put(order.id, order);
+    SupabaseService.upsertOrder(order);
   }
 
   Future<void> updateOrderStatus(String orderId, OrderStatus newStatus) async {
@@ -727,6 +739,7 @@ class HiveDb {
         updated = updated.copyWith(paymentDate: DateTime.now());
       }
       await ordersBox.put(orderId, updated);
+      SupabaseService.upsertOrder(updated);
     }
   }
 

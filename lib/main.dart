@@ -4,6 +4,7 @@ import 'package:flutter/services.dart';
 import 'package:provider/provider.dart';
 import 'core/database/hive_db.dart';
 import 'core/services/notification_service.dart';
+import 'core/services/supabase_service.dart';
 import 'core/theme/app_theme.dart';
 import 'core/localization/language_provider.dart';
 import 'features/splash/presentation/screens/splash_screen.dart';
@@ -14,8 +15,12 @@ import 'features/admin/presentation/screens/admin_screen.dart';
 void main() async {
   WidgetsFlutterBinding.ensureInitialized();
 
+  await SupabaseService.init();
   await HiveDb.instance.init();
   NotificationService().initialize();
+
+  // Sync Supabase & Hive in background
+  SupabaseService.syncWithHive();
 
   SystemChrome.setSystemUIOverlayStyle(
     const SystemUiOverlayStyle(

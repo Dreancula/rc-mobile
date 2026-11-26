@@ -39,13 +39,25 @@ class OrderModelAdapter extends TypeAdapter<OrderModel> {
       courierService: reader.readString(),
       estimatedDelivery: reader.readString(),
       trackingNumber: fields >= 3 ? reader.readString() : null,
+      qrToken: fields >= 4 && reader.readBool() ? reader.readString() : null,
+      manualCode: fields >= 4 && reader.readBool() ? reader.readString() : null,
+      isVerified: fields >= 4 ? reader.readBool() : false,
+      verifiedAt: (fields >= 4 && reader.readBool())
+          ? DateTime.parse(reader.readString())
+          : null,
+      warrantyExpiresAt: (fields >= 4 && reader.readBool())
+          ? DateTime.parse(reader.readString())
+          : null,
+      returnStatus: fields >= 4 ? reader.readString() : 'none',
+      returnReason: fields >= 4 && reader.readBool() ? reader.readString() : null,
+      unboxingVideoUrl: fields >= 4 && reader.readBool() ? reader.readString() : null,
     );
     return model;
   }
 
   @override
   void write(BinaryWriter writer, OrderModel obj) {
-    writer.writeByte(3);
+    writer.writeByte(4);
     writer.writeString(obj.id);
     writer.writeString(obj.orderNumber);
     writer.writeString(obj.userId);
@@ -78,5 +90,30 @@ class OrderModelAdapter extends TypeAdapter<OrderModel> {
     writer.writeString(obj.courierService ?? '');
     writer.writeString(obj.estimatedDelivery ?? '');
     writer.writeString(obj.trackingNumber ?? '');
+
+    // Fields 4 (QR & Warranty)
+    writer.writeBool(obj.qrToken != null);
+    if (obj.qrToken != null) writer.writeString(obj.qrToken!);
+
+    writer.writeBool(obj.manualCode != null);
+    if (obj.manualCode != null) writer.writeString(obj.manualCode!);
+
+    writer.writeBool(obj.isVerified);
+
+    writer.writeBool(obj.verifiedAt != null);
+    if (obj.verifiedAt != null) writer.writeString(obj.verifiedAt!.toIso8601String());
+
+    writer.writeBool(obj.warrantyExpiresAt != null);
+    if (obj.warrantyExpiresAt != null) {
+      writer.writeString(obj.warrantyExpiresAt!.toIso8601String());
+    }
+
+    writer.writeString(obj.returnStatus);
+
+    writer.writeBool(obj.returnReason != null);
+    if (obj.returnReason != null) writer.writeString(obj.returnReason!);
+
+    writer.writeBool(obj.unboxingVideoUrl != null);
+    if (obj.unboxingVideoUrl != null) writer.writeString(obj.unboxingVideoUrl!);
   }
 }

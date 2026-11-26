@@ -1,4 +1,5 @@
 import 'dart:io';
+import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import '../../core/theme/app_colors.dart';
 
@@ -48,13 +49,27 @@ class ProductImage extends StatelessWidget {
     }
     // Local file image
     else if (imageUrl.isNotEmpty) {
-      image = Image.file(
-        File(imageUrl),
-        fit: fit,
-        width: width,
-        height: height,
-        errorBuilder: (context, error, stackTrace) => _placeholder(),
-      );
+      if (kIsWeb) {
+        if (imageUrl.startsWith('blob:') || imageUrl.startsWith('data:')) {
+          image = Image.network(
+            imageUrl,
+            fit: fit,
+            width: width,
+            height: height,
+            errorBuilder: (context, error, stackTrace) => _placeholder(),
+          );
+        } else {
+          image = _placeholder();
+        }
+      } else {
+        image = Image.file(
+          File(imageUrl),
+          fit: fit,
+          width: width,
+          height: height,
+          errorBuilder: (context, error, stackTrace) => _placeholder(),
+        );
+      }
     }
     // Empty/placeholder
     else {

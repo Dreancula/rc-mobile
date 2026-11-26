@@ -1,4 +1,5 @@
 import 'dart:io';
+import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:path_provider/path_provider.dart';
 import 'package:image_picker/image_picker.dart';
@@ -196,7 +197,7 @@ class _AdminSettingsScreenState extends State<AdminSettingsScreen> {
                   shape: BoxShape.circle,
                 ),
                 child: ClipOval(
-                  child: _avatarPath != null && _avatarPath!.isNotEmpty
+                  child: (!kIsWeb && _avatarPath != null && _avatarPath!.isNotEmpty)
                       ? Image.file(
                           File(_avatarPath!),
                           fit: BoxFit.cover,

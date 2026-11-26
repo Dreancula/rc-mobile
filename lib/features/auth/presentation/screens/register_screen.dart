@@ -146,14 +146,14 @@ class _RegisterScreenState extends State<RegisterScreen> {
       await HiveDb.instance.saveUserSession(user);
       if (!mounted) return;
 
-      final phone = _phoneController.text.trim();
-      if (phone.isNotEmpty) {
+      final email = (user['email'] as String? ?? _emailController.text).trim();
+      if (email.isNotEmpty) {
         await Navigator.push(
           context,
           MaterialPageRoute(
             builder: (_) => OtpVerificationScreen(
-              email: user['email'] as String,
-              phone: phone,
+              email: email,
+              phone: _phoneController.text.trim(),
               onVerified: () {
                 Navigator.pop(context);
                 if (mounted) widget.onRegisterSuccess();

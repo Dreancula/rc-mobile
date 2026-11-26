@@ -1,4 +1,5 @@
 import 'dart:io';
+import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:provider/provider.dart';
 import '../../../../core/database/hive_db.dart';
@@ -555,9 +556,11 @@ class _ProfileScreenState extends State<ProfileScreen> {
             ),
             child: ClipRRect(
               borderRadius: BorderRadius.circular(50),
-              child: photo.isNotEmpty
+              child: (!kIsWeb && photo.isNotEmpty)
                   ? Image.file(File(photo), fit: BoxFit.cover)
-                  : const Icon(Icons.person_outline, size: 46, color: AppColors.softGrey),
+                  : (kIsWeb && (photo.startsWith('http') || photo.startsWith('blob:') || photo.startsWith('data:')))
+                      ? Image.network(photo, fit: BoxFit.cover)
+                      : const Icon(Icons.person_outline, size: 46, color: AppColors.softGrey),
             ),
           ),
           const SizedBox(height: 14),

@@ -1,6 +1,7 @@
 import 'dart:math';
 import 'package:flutter/material.dart';
 import 'package:rc_mobile_v2/core/database/hive_db.dart';
+import 'package:rc_mobile_v2/core/services/email_otp_service.dart';
 import 'package:rc_mobile_v2/core/theme/app_colors.dart';
 
 class ForgotPasswordScreen extends StatefulWidget {
@@ -52,13 +53,22 @@ class _ForgotPasswordScreenState extends State<ForgotPasswordScreen> {
     super.dispose();
   }
 
-  void _sendOtp() {
+  Future<void> _sendOtp() async {
     setState(() {
-      _generatedOtp = Random().nextInt(900000) + 100000;
+      _sending = true;
       _resendSeconds = 60;
       _step = 1;
     });
-    _startResendTimer();
+    final res = await EmailOtpService.sendOtp(_emailCtrl.text.trim());
+    if (mounted) {
+      setState(() {
+        _sending = false;
+        if (res['success'] == true) {
+          _generatedOtp = int.tryParse(res['otp'] as String? ?? '');
+        }
+      });
+      _startResendTimer();
+    }
   }
 
   void _startResendTimer() {
@@ -74,21 +84,35 @@ class _ForgotPasswordScreenState extends State<ForgotPasswordScreen> {
   }
 
   void _resendOtp() {
-    setState(() {
-      _generatedOtp = Random().nextInt(900000) + 100000;
-      _resendSeconds = 60;
-      for (int i = 0; i < 6; i++) {
-        _otpFields[i] = '';
-        _otpCtrls[i].clear();
-      }
-    });
-    _startResendTimer();
+    for (int i = 0; i < 6; i++) {
+      _otpFields[i] = '';
+      _otpCtrls[i].clear();
+    }
+    _sendOtp();
   }
 
-  void _verifyOtp() {
+  Future<void> _verifyOtp() async {
     final entered = _otpFields.join();
-    if (entered.length < 6 || int.tryParse(entered) != _generatedOtp) return;
-    setState(() => _step = 2);
+    if (entered.length < 6) return;
+
+    final isValid = await EmailOtpService.verifyOtp(
+      email: _emailCtrl.text.trim(),
+      enteredOtp: entered,
+      localFallbackOtp: _generatedOtp?.toString(),
+    );
+
+    if (!mounted) return;
+    if (isValid) {
+      setState(() => _step = 2);
+    } else {
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(
+          content: Text('Kode OTP salah atau telah kedaluwarsa.'),
+          backgroundColor: AppColors.error,
+          behavior: SnackBarBehavior.floating,
+        ),
+      );
+    }
   }
 
   Future<void> _savePassword() async {
@@ -232,19 +256,19 @@ class _ForgotPasswordScreenState extends State<ForgotPasswordScreen> {
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
-        Container(
-          padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
-          decoration: BoxDecoration(color: AppColors.lightGrey, borderRadius: BorderRadius.circular(10)),
-          child: Row(
-            mainAxisSize: MainAxisSize.min,
+        RichText(
+          text: TextSpan(
+            style: const TextStyle(fontSize: 14, color: AppColors.softGrey, height: 1.5),
             children: [
-              const Icon(Icons.info_outline, size: 16, color: AppColors.softGrey),
-              const SizedBox(width: 8),
-              Text('Simulasi OTP: $_generatedOtp', style: const TextStyle(fontSize: 13, color: AppColors.softGrey)),
+              const TextSpan(text: 'Kode verifikasi telah dikirim ke alamat email:\n'),
+              TextSpan(
+                text: _emailCtrl.text.trim(),
+                style: const TextStyle(fontWeight: FontWeight.w700, color: AppColors.pitchBlack),
+              ),
             ],
           ),
         ),
-        const SizedBox(height: 36),
+        const SizedBox(height: 28),
         Row(
           mainAxisAlignment: MainAxisAlignment.spaceBetween,
           children: List.generate(6, (i) => _otpBox(i)),

@@ -4,6 +4,7 @@ import 'package:rc_mobile_v2/core/database/hive_db.dart';
 import 'package:rc_mobile_v2/core/theme/app_colors.dart';
 import 'package:rc_mobile_v2/features/admin/data/services/report_service.dart';
 import 'package:rc_mobile_v2/features/admin/data/services/pdf_generator.dart';
+import 'package:rc_mobile_v2/features/admin/data/services/google_sheets_service.dart';
 import 'package:rc_mobile_v2/features/home/domain/models/order_model.dart';
 
 class AdminReportScreen extends StatefulWidget {
@@ -67,6 +68,8 @@ class _AdminReportScreenState extends State<AdminReportScreen>
 
   String get _dateLabel =>
       '${_startDate.day}/${_startDate.month}/${_startDate.year} - ${_endDate.day}/${_endDate.month}/${_endDate.year}';
+
+  String _fmt(double n) => n.toStringAsFixed(0).replaceAllMapped(RegExp(r'(\d)(?=(\d{3})+(?!\d))'), (m) => '${m[1]}.');
 
   Future<void> _pickDateRange() async {
     final picked = await showDateRangePicker(
@@ -139,6 +142,182 @@ class _AdminReportScreenState extends State<AdminReportScreen>
     }
   }
 
+  void _openGoogleSheetsDialog() {
+    final savedUrl = GoogleSheetsService.getSavedWebhookUrl();
+    final urlCtrl = TextEditingController(text: savedUrl);
+    final ordersToPush = _transactionReport?.orders ?? [];
+
+    showDialog(
+      context: context,
+      builder: (ctx) => StatefulBuilder(
+        builder: (context, setDlgState) {
+          bool isSyncing = false;
+          String? errorMsg;
+
+          return AlertDialog(
+            shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(16)),
+            title: const Row(
+              children: [
+                Icon(Icons.table_chart_rounded, color: Color(0xFF0F9D58), size: 24),
+                SizedBox(width: 8),
+                Text(
+                  'Push ke Google Sheets',
+                  style: TextStyle(fontSize: 17, fontWeight: FontWeight.w700),
+                ),
+              ],
+            ),
+            content: SingleChildScrollView(
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  const Text(
+                    'Kirim dan sinkronkan data transaksi penjualan pada rentang filter ini langsung ke spreadsheet Google Sheets Anda.',
+                    style: TextStyle(fontSize: 13, color: AppColors.softGrey, height: 1.4),
+                  ),
+                  const SizedBox(height: 14),
+                  Container(
+                    padding: const EdgeInsets.all(12),
+                    decoration: BoxDecoration(
+                      color: AppColors.lightGrey.withValues(alpha: 0.5),
+                      borderRadius: BorderRadius.circular(10),
+                      border: Border.all(color: AppColors.borderGrey),
+                    ),
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Row(
+                          mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                          children: [
+                            const Text('Rentang:', style: TextStyle(fontSize: 12, color: AppColors.softGrey)),
+                            Text(_dateLabel, style: const TextStyle(fontSize: 12, fontWeight: FontWeight.w600)),
+                          ],
+                        ),
+                        const SizedBox(height: 6),
+                        Row(
+                          mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                          children: [
+                            const Text('Jumlah Pesanan:', style: TextStyle(fontSize: 12, color: AppColors.softGrey)),
+                            Text('${ordersToPush.length} Pesanan', style: const TextStyle(fontSize: 12, fontWeight: FontWeight.w700)),
+                          ],
+                        ),
+                        const SizedBox(height: 6),
+                        Row(
+                          mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                          children: [
+                            const Text('Total Omset:', style: TextStyle(fontSize: 12, color: AppColors.softGrey)),
+                            Text(
+                              'Rp ${_fmt(_financialReport?.totalGrossSales ?? 0)}',
+                              style: const TextStyle(fontSize: 12, fontWeight: FontWeight.w700, color: Color(0xFF0F9D58)),
+                            ),
+                          ],
+                        ),
+                      ],
+                    ),
+                  ),
+                  const SizedBox(height: 14),
+                  const Text(
+                    'URL Webhook Google Apps Script:',
+                    style: TextStyle(fontSize: 12, fontWeight: FontWeight.w700, color: AppColors.pitchBlack),
+                  ),
+                  const SizedBox(height: 6),
+                  TextField(
+                    controller: urlCtrl,
+                    style: const TextStyle(fontSize: 13),
+                    decoration: InputDecoration(
+                      hintText: 'https://script.google.com/macros/s/.../exec',
+                      hintStyle: const TextStyle(fontSize: 12, color: AppColors.softGrey),
+                      contentPadding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
+                      border: OutlineInputBorder(
+                        borderRadius: BorderRadius.circular(10),
+                        borderSide: const BorderSide(color: AppColors.borderGrey),
+                      ),
+                      focusedBorder: OutlineInputBorder(
+                        borderRadius: BorderRadius.circular(10),
+                        borderSide: const BorderSide(color: Color(0xFF0F9D58), width: 1.5),
+                      ),
+                    ),
+                  ),
+                  if (errorMsg != null) ...[
+                    const SizedBox(height: 8),
+                    Text(
+                      errorMsg!,
+                      style: const TextStyle(color: AppColors.error, fontSize: 12, fontWeight: FontWeight.w500),
+                    ),
+                  ],
+                ],
+              ),
+            ),
+            actions: [
+              TextButton(
+                onPressed: isSyncing ? null : () => Navigator.pop(ctx),
+                child: const Text('Batal', style: TextStyle(color: AppColors.softGrey)),
+              ),
+              ElevatedButton.icon(
+                onPressed: isSyncing
+                    ? null
+                    : () async {
+                        final webhook = urlCtrl.text.trim();
+                        if (webhook.isEmpty) {
+                          setDlgState(() => errorMsg = 'URL Webhook wajib diisi');
+                          return;
+                        }
+
+                        setDlgState(() {
+                          isSyncing = true;
+                          errorMsg = null;
+                        });
+
+                        await GoogleSheetsService.saveWebhookUrl(webhook);
+                        final result = await GoogleSheetsService.pushOrdersToSheets(
+                          orders: ordersToPush,
+                          webhookUrl: webhook,
+                        );
+
+                        if (!mounted) return;
+                        setDlgState(() => isSyncing = false);
+
+                        if (result['success'] == true) {
+                          Navigator.pop(ctx);
+                          ScaffoldMessenger.of(context).showSnackBar(
+                            SnackBar(
+                              content: Row(
+                                children: [
+                                  const Icon(Icons.check_circle_rounded, color: Colors.white, size: 20),
+                                  const SizedBox(width: 8),
+                                  Expanded(child: Text(result['message'] as String)),
+                                ],
+                              ),
+                              backgroundColor: const Color(0xFF0F9D58),
+                              behavior: SnackBarBehavior.floating,
+                            ),
+                          );
+                        } else {
+                          setDlgState(() => errorMsg = result['message'] as String? ?? 'Gagal');
+                        }
+                      },
+                style: ElevatedButton.styleFrom(
+                  backgroundColor: const Color(0xFF0F9D58),
+                  foregroundColor: Colors.white,
+                  shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(10)),
+                  elevation: 0,
+                ),
+                icon: isSyncing
+                    ? const SizedBox(
+                        width: 16,
+                        height: 16,
+                        child: CircularProgressIndicator(strokeWidth: 2, valueColor: AlwaysStoppedAnimation(Colors.white)),
+                      )
+                    : const Icon(Icons.cloud_upload_rounded, size: 18),
+                label: Text(isSyncing ? 'Mendorong...' : 'Push Sekarang'),
+              ),
+            ],
+          );
+        },
+      ),
+    );
+  }
+
   @override
   Widget build(BuildContext context) {
     return Scaffold(
@@ -186,6 +365,11 @@ class _AdminReportScreenState extends State<AdminReportScreen>
                 ),
               ),
               const Spacer(),
+              _GoogleSheetsButton(
+                loading: _loading,
+                onTap: _loading ? null : _openGoogleSheetsDialog,
+              ),
+              const SizedBox(width: 8),
               _PdfButton(
                 loading: _loading,
                 onTap: _loading ? null : _exportPdf,
@@ -1751,6 +1935,52 @@ class _StatusDropdown extends StatelessWidget {
             ),
           ),
         ],
+      ),
+    );
+  }
+}
+
+class _GoogleSheetsButton extends StatelessWidget {
+  final bool loading;
+  final VoidCallback? onTap;
+
+  const _GoogleSheetsButton({required this.loading, required this.onTap});
+
+  @override
+  Widget build(BuildContext context) {
+    return Tooltip(
+      message: 'Sinkronkan ke Google Sheets',
+      child: GestureDetector(
+        onTap: onTap,
+        child: Container(
+          padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 7),
+          decoration: BoxDecoration(
+            color: const Color(0xFF0F9D58).withValues(alpha: 0.12),
+            borderRadius: BorderRadius.circular(10),
+            border: Border.all(
+              color: const Color(0xFF0F9D58).withValues(alpha: 0.3),
+            ),
+          ),
+          child: Row(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              const Icon(
+                Icons.table_chart_rounded,
+                size: 16,
+                color: Color(0xFF0F9D58),
+              ),
+              const SizedBox(width: 5),
+              const Text(
+                'Sheets',
+                style: TextStyle(
+                  fontSize: 12,
+                  fontWeight: FontWeight.w700,
+                  color: Color(0xFF0F9D58),
+                ),
+              ),
+            ],
+          ),
+        ),
       ),
     );
   }

@@ -1,4 +1,5 @@
 import 'dart:io';
+import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:provider/provider.dart';
 import 'package:rc_mobile_v2/core/database/hive_db.dart';
@@ -169,7 +170,7 @@ class _AdminScreenState extends State<AdminScreen> {
                       shape: BoxShape.circle,
                     ),
                     child: ClipOval(
-                      child: avatarPath != null
+                      child: (!kIsWeb && avatarPath != null)
                           ? Image.file(
                               File(avatarPath),
                               fit: BoxFit.cover,

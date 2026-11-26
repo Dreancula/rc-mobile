@@ -68,8 +68,8 @@ class ProductModel {
   }
 
   factory ProductModel.fromMap(Map<String, dynamic> map) {
-    final rawStockPerSize = map['stockPerSize'];
-    final sizes = (map['availableSizes'] as List?)?.cast<String>() ??
+    final rawStockPerSize = map['stock_per_size'] ?? map['stockPerSize'];
+    final sizes = (map['available_sizes'] ?? map['availableSizes'] as List?)?.cast<String>() ??
         ['S', 'M', 'L', 'XL'];
     Map<String, int> stockPerSize;
     if (rawStockPerSize is Map) {
@@ -91,11 +91,11 @@ class ProductModel {
       name: map['name'] as String,
       price: (map['price'] as num).toDouble(),
       rating: (map['rating'] as num?)?.toDouble() ?? 0,
-      reviewCount: map['reviewCount'] as int? ?? 0,
+      reviewCount: (map['review_count'] ?? map['reviewCount'] as num?)?.toInt() ?? 0,
       images: images,
       category: map['category'] as String,
-      isFavorite: map['isFavorite'] as bool? ?? false,
-      isActive: map['isActive'] as bool? ?? true,
+      isFavorite: (map['is_favorite'] ?? map['isFavorite']) as bool? ?? false,
+      isActive: (map['is_active'] ?? map['isActive']) as bool? ?? true,
       description: map['description'] as String? ?? '',
       availableSizes: sizes,
       stockPerSize: stockPerSize,
@@ -117,6 +117,24 @@ class ProductModel {
       'description': description,
       'availableSizes': availableSizes,
       'stockPerSize': stockPerSize,
+      'weight': weight,
+    };
+  }
+
+  Map<String, dynamic> toSupabaseMap() {
+    return {
+      'id': id,
+      'name': name,
+      'price': price,
+      'rating': rating,
+      'review_count': reviewCount,
+      'images': images,
+      'category': category,
+      'is_favorite': isFavorite,
+      'is_active': isActive,
+      'description': description,
+      'available_sizes': availableSizes,
+      'stock_per_size': stockPerSize,
       'weight': weight,
     };
   }

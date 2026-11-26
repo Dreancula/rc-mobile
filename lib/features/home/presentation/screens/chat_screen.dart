@@ -22,6 +22,7 @@ class _ChatScreenState extends State<ChatScreen> {
   late String _email;
   late String _name;
   bool _isLoading = false;
+  String _filterType = 'all'; // 'all', 'private', 'order'
 
   @override
   void initState() {
@@ -47,7 +48,20 @@ class _ChatScreenState extends State<ChatScreen> {
     setState(() {});
   }
 
-  List<ChatMessageModel> get _messages => _db.getMessages(_email);
+  List<ChatMessageModel> get _allMessages => _db.getMessages(_email);
+
+  List<ChatMessageModel> get _filteredMessages {
+    if (_filterType == 'all') return _allMessages;
+    if (_filterType == 'private') {
+      // Messages WITHOUT receiverEmail (direct private chat)
+      return _allMessages.where((m) => m.receiverEmail == null || m.receiverEmail!.isEmpty).toList();
+    }
+    if (_filterType == 'order') {
+      // Messages WITH receiverEmail (order context from admin)
+      return _allMessages.where((m) => m.receiverEmail != null && m.receiverEmail!.isNotEmpty).toList();
+    }
+    return _allMessages;
+  }
 
   Future<void> _pickImage() async {
     final source = await showModalBottomSheet<ImageSource>(
@@ -156,8 +170,21 @@ class _ChatScreenState extends State<ChatScreen> {
       appBar: _buildAppBar(),
       body: Column(
         children: [
+          // Filter Tabs
+          Container(
+            margin: const EdgeInsets.fromLTRB(16, 8, 16, 0),
+            child: Row(
+              children: [
+                _buildFilterChip('Semua', 'all'),
+                const SizedBox(width: 8),
+                _buildFilterChip('Pribadi', 'private'),
+                const SizedBox(width: 8),
+                _buildFilterChip('Pesanan', 'order'),
+              ],
+            ),
+          ),
           Expanded(
-            child: _messages.isEmpty
+            child: _filteredMessages.isEmpty
                 ? _buildEmpty()
                 : ListView.builder(
                     controller: _scrollCtrl,
@@ -165,9 +192,9 @@ class _ChatScreenState extends State<ChatScreen> {
                       horizontal: 16,
                       vertical: 12,
                     ),
-                    itemCount: _messages.length,
+                    itemCount: _filteredMessages.length,
                     itemBuilder: (context, index) {
-                      final msg = _messages[index];
+                      final msg = _filteredMessages[index];
                       final isMe = msg.senderRole == 'user';
                       return _buildBubble(msg, isMe);
                     },
@@ -175,6 +202,32 @@ class _ChatScreenState extends State<ChatScreen> {
           ),
           _buildInputBar(),
         ],
+      ),
+    );
+  }
+
+  Widget _buildFilterChip(String label, String value) {
+    final isSelected = _filterType == value;
+    return GestureDetector(
+      onTap: () => setState(() {
+        _filterType = value;
+        _scrollToBottom();
+      }),
+      child: Container(
+        padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 6),
+        decoration: BoxDecoration(
+          gradient: isSelected ? AppColors.blackGradient : null,
+          color: isSelected ? null : AppColors.lightGrey,
+          borderRadius: BorderRadius.circular(20),
+        ),
+        child: Text(
+          label,
+          style: TextStyle(
+            fontSize: 12,
+            fontWeight: FontWeight.w600,
+            color: isSelected ? AppColors.pureWhite : AppColors.softGrey,
+          ),
+        ),
       ),
     );
   }
@@ -252,22 +305,34 @@ class _ChatScreenState extends State<ChatScreen> {
                 color: AppColors.lightGrey,
                 shape: BoxShape.circle,
               ),
-              child: const Icon(
-                Icons.chat_outlined,
+              child: Icon(
+                _filterType == 'private'
+                    ? Icons.person_outline
+                    : _filterType == 'order'
+                        ? Icons.receipt_long
+                        : Icons.chat_outlined,
                 size: 36,
                 color: AppColors.softGrey,
               ),
             ),
             const SizedBox(height: 16),
             Text(
-              'Belum ada pesan',
+              _filterType == 'private'
+                  ? 'Belum ada chat pribadi'
+                  : _filterType == 'order'
+                      ? 'Belum ada chat pesanan'
+                      : 'Belum ada pesan',
               style: AppTextStyles.buttonText.copyWith(
                 color: AppColors.pitchBlack,
               ),
             ),
             const SizedBox(height: 8),
-            const Text(
-              'Kirim pesan untuk bertanya\natau menghubungi admin',
+            Text(
+              _filterType == 'private'
+                  ? 'Chat pribadi dengan admin\nakan muncul di sini'
+                  : _filterType == 'order'
+                      ? 'Chat tentang pesanan\ndari admin akan muncul di sini'
+                      : 'Kirim pesan untuk bertanya\natau menghubungi admin',
               style: AppTextStyles.labelMedium,
               textAlign: TextAlign.center,
             ),

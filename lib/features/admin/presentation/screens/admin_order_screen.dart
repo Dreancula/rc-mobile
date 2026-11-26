@@ -6,6 +6,7 @@ import 'package:rc_mobile_v2/core/widgets/product_image.dart';
 import 'package:rc_mobile_v2/features/home/domain/models/order_model.dart';
 import 'package:rc_mobile_v2/features/home/domain/models/chat_message_model.dart';
 import 'package:rc_mobile_v2/features/home/data/repositories/order_repository.dart';
+import 'package:rc_mobile_v2/features/admin/data/services/pdf_generator.dart';
 import 'dart:io';
 
 class AdminOrderScreen extends StatefulWidget {
@@ -250,30 +251,31 @@ class _OrderDetailSheetState extends State<_OrderDetailSheet> {
 
   List<OrderStatus> get _transitions {
     switch (widget.order.status) {
-      case OrderStatus.pending: return [OrderStatus.paid, OrderStatus.cancelled];
-      case OrderStatus.paid: return [OrderStatus.processing, OrderStatus.cancelled];
-      case OrderStatus.processing: return [OrderStatus.shipped, OrderStatus.cancelled];
-      case OrderStatus.shipped: return [OrderStatus.delivered];
-      default: return [];
+      case OrderStatus.pending:
+        return [OrderStatus.paid, OrderStatus.cancelled];
+      case OrderStatus.paid:
+        return [OrderStatus.processing, OrderStatus.cancelled];
+      case OrderStatus.processing:
+        return [OrderStatus.shipped, OrderStatus.cancelled];
+      case OrderStatus.shipped:
+        return []; // Selesai hanya bisa ditandai oleh customer via Scan QR / Konfirmasi
+      default:
+        return [];
     }
   }
 
   Future<void> _changeStatus(OrderStatus status) async {
     if (status == OrderStatus.shipped) {
-      // Show dialog to input tracking number
-      final result = await showDialog<Map<String, String>>(
-        context: context,
-        builder: (ctx) => _TrackingInputDialog(
-          courier: widget.order.courier ?? '',
-          courierService: widget.order.courierService ?? '',
-        ),
-      );
-      if (result == null) return;
+      // Nomor resi otomatis dibuat dari no pesanan / tracking number
+      final autoTracking = (widget.order.trackingNumber != null &&
+              widget.order.trackingNumber!.isNotEmpty)
+          ? widget.order.trackingNumber!
+          : 'RC-TRK-${widget.order.orderNumber}';
 
       await OrderRepository.syncOrderStatusWithTracking(
         widget.order.id,
         status,
-        trackingNumber: result['trackingNumber'] ?? '',
+        trackingNumber: autoTracking,
       );
     } else {
       await OrderRepository.syncOrderStatus(widget.order.id, status);
@@ -407,6 +409,31 @@ class _OrderDetailSheetState extends State<_OrderDetailSheet> {
                     const Text('Aksi', style: TextStyle(fontSize: 15, fontWeight: FontWeight.w700, color: AppColors.pitchBlack)),
                     const SizedBox(height: 10),
                     // Chat Button
+                    // Tombol Cetak Label Pengiriman & QR Stiker
+                    Container(
+                      margin: const EdgeInsets.only(bottom: 8),
+                      width: double.infinity,
+                      child: OutlinedButton.icon(
+                        onPressed: () async {
+                          try {
+                            final bytes = await PdfGenerator.generateShippingLabelWithQr(order);
+                            await PdfGenerator.saveAndOpenPdf(bytes, 'label_${order.orderNumber}.pdf');
+                          } catch (e) {
+                            ScaffoldMessenger.of(context).showSnackBar(
+                              SnackBar(content: Text('Gagal cetak label: $e')),
+                            );
+                          }
+                        },
+                        style: OutlinedButton.styleFrom(
+                          foregroundColor: AppColors.pitchBlack,
+                          side: const BorderSide(color: AppColors.pitchBlack, width: 1.5),
+                          padding: const EdgeInsets.symmetric(vertical: 14),
+                          shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
+                        ),
+                        icon: const Icon(Icons.qr_code_2_rounded, size: 20),
+                        label: const Text('Cetak Label & Stiker QR Paket', style: TextStyle(fontSize: 14, fontWeight: FontWeight.w700)),
+                      ),
+                    ),
                     Container(
                       margin: const EdgeInsets.only(bottom: 8),
                       width: double.infinity,
@@ -427,6 +454,28 @@ class _OrderDetailSheetState extends State<_OrderDetailSheet> {
                         label: const Text('Chat tentang Pesanan Ini', style: TextStyle(fontSize: 14, fontWeight: FontWeight.w600)),
                       ),
                     ),
+                    if (order.status == OrderStatus.shipped)
+                      Container(
+                        margin: const EdgeInsets.only(bottom: 12),
+                        padding: const EdgeInsets.all(12),
+                        decoration: BoxDecoration(
+                          color: AppColors.lightGrey,
+                          borderRadius: BorderRadius.circular(12),
+                          border: Border.all(color: AppColors.borderGrey),
+                        ),
+                        child: const Row(
+                          children: [
+                            Icon(Icons.info_outline, size: 20, color: AppColors.softGrey),
+                            SizedBox(width: 10),
+                            Expanded(
+                              child: Text(
+                                'Pesanan sedang dikirim. Konfirmasi penerimaan paket & aktivasi garansi dilakukan oleh customer via Scan QR kemasan.',
+                                style: TextStyle(fontSize: 12, color: AppColors.softGrey, height: 1.4),
+                              ),
+                            ),
+                          ],
+                        ),
+                      ),
                     ...transitions.map((s) => Container(
                       margin: const EdgeInsets.only(bottom: 8),
                       width: double.infinity,

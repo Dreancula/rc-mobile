@@ -1,5 +1,6 @@
 import 'dart:io';
 import 'dart:typed_data';
+import 'package:flutter/foundation.dart';
 import 'package:flutter/services.dart' show rootBundle;
 import 'package:pdf/pdf.dart';
 import 'package:pdf/widgets.dart' as pw;
@@ -833,11 +834,311 @@ class PdfGenerator {
     return '${n.day}/${n.month}/${n.year} ${n.hour.toString().padLeft(2, '0')}:${n.minute.toString().padLeft(2, '0')}';
   }
 
+  // GENERATE LABEL PENGIRIMAN + STIKER QR VERIFIKASI (A6 / 100x150mm)
+  static Future<Uint8List> generateShippingLabelWithQr(OrderModel order) async {
+    final pdf = pw.Document();
+    final font = await PdfGoogleFonts.leagueSpartanRegular();
+    final boldFont = await PdfGoogleFonts.leagueSpartanBold();
+
+    final qrData =
+        'rcapp://verify-order?orderId=${order.orderNumber}&token=${order.qrToken ?? order.id}';
+    final manualCode = order.manualCode ??
+        'VERIF-${order.orderNumber.replaceAll(RegExp(r'[^0-9]'), '')}';
+
+    // Standard thermal shipping label: 100mm x 150mm
+    const pageFormat = PdfPageFormat(
+      100 * PdfPageFormat.mm,
+      150 * PdfPageFormat.mm,
+      marginAll: 6 * PdfPageFormat.mm,
+    );
+
+    pdf.addPage(
+      pw.Page(
+        pageFormat: pageFormat,
+        build: (ctx) {
+          return pw.Container(
+            padding: const pw.EdgeInsets.all(8),
+            decoration: pw.BoxDecoration(
+              border: pw.Border.all(color: _fontColor, width: 1.5),
+              borderRadius: pw.BorderRadius.circular(6),
+            ),
+            child: pw.Column(
+              crossAxisAlignment: pw.CrossAxisAlignment.stretch,
+              children: [
+                // 1. BRAND & COURIER HEADER
+                pw.Row(
+                  mainAxisAlignment: pw.MainAxisAlignment.spaceBetween,
+                  crossAxisAlignment: pw.CrossAxisAlignment.start,
+                  children: [
+                    pw.Column(
+                      crossAxisAlignment: pw.CrossAxisAlignment.start,
+                      children: [
+                        pw.Text(
+                          'REPUBLIK CASUAL',
+                          style: pw.TextStyle(
+                            font: boldFont,
+                            fontSize: 14,
+                            letterSpacing: 1,
+                          ),
+                        ),
+                        pw.Text(
+                          'Official Packaging Slip',
+                          style: pw.TextStyle(
+                            font: font,
+                            fontSize: 8,
+                            color: _greyColor,
+                          ),
+                        ),
+                      ],
+                    ),
+                    pw.Container(
+                      padding: const pw.EdgeInsets.symmetric(
+                        horizontal: 8,
+                        vertical: 4,
+                      ),
+                      decoration: pw.BoxDecoration(
+                        color: _darkCard,
+                        borderRadius: pw.BorderRadius.circular(4),
+                      ),
+                      child: pw.Text(
+                        '${order.courier ?? "REGULER"} - ${order.courierService ?? "STANDARD"}',
+                        style: pw.TextStyle(
+                          font: boldFont,
+                          fontSize: 9,
+                          color: _whiteColor,
+                        ),
+                      ),
+                    ),
+                  ],
+                ),
+                pw.Divider(color: _fontColor, thickness: 1),
+
+                // 2. ORDER BARCODE & RESI
+                pw.Row(
+                  mainAxisAlignment: pw.MainAxisAlignment.spaceBetween,
+                  children: [
+                    pw.Column(
+                      crossAxisAlignment: pw.CrossAxisAlignment.start,
+                      children: [
+                        pw.Text(
+                          'NO. PESANAN: ${order.orderNumber}',
+                          style: pw.TextStyle(font: boldFont, fontSize: 10),
+                        ),
+                        pw.Text(
+                          'NO. RESI: ${order.trackingNumber ?? "RC-TRK-${order.orderNumber}"}',
+                          style: pw.TextStyle(font: font, fontSize: 8),
+                        ),
+                      ],
+                    ),
+                    pw.Container(
+                      width: 90,
+                      height: 28,
+                      child: pw.BarcodeWidget(
+                        barcode: pw.Barcode.code128(),
+                        data: order.orderNumber,
+                        drawText: false,
+                      ),
+                    ),
+                  ],
+                ),
+                pw.Divider(color: _lightGrey, thickness: 1),
+
+                // 3. PENGIRIM & PENERIMA
+                pw.Row(
+                  crossAxisAlignment: pw.CrossAxisAlignment.start,
+                  children: [
+                    pw.Expanded(
+                      flex: 4,
+                      child: pw.Column(
+                        crossAxisAlignment: pw.CrossAxisAlignment.start,
+                        children: [
+                          pw.Text(
+                            'PENGIRIM:',
+                            style: pw.TextStyle(
+                              font: boldFont,
+                              fontSize: 7,
+                              color: _greyColor,
+                            ),
+                          ),
+                          pw.Text(
+                            'Republik Casual Store',
+                            style: pw.TextStyle(font: boldFont, fontSize: 8),
+                          ),
+                          pw.Text(
+                            '0812-3456-7890\nJakarta Selatan, DKI Jakarta',
+                            style: pw.TextStyle(font: font, fontSize: 7),
+                          ),
+                        ],
+                      ),
+                    ),
+                    pw.SizedBox(width: 8),
+                    pw.Expanded(
+                      flex: 6,
+                      child: pw.Column(
+                        crossAxisAlignment: pw.CrossAxisAlignment.start,
+                        children: [
+                          pw.Text(
+                            'PENERIMA:',
+                            style: pw.TextStyle(
+                              font: boldFont,
+                              fontSize: 7,
+                              color: _greyColor,
+                            ),
+                          ),
+                          pw.Text(
+                            '${order.userName} (${order.userPhone})',
+                            style: pw.TextStyle(font: boldFont, fontSize: 8),
+                          ),
+                          pw.Text(
+                            order.userAddress,
+                            style: pw.TextStyle(font: font, fontSize: 7),
+                            maxLines: 3,
+                          ),
+                        ],
+                      ),
+                    ),
+                  ],
+                ),
+                pw.Divider(color: _lightGrey, thickness: 1),
+
+                // 4. DAFTAR BARANG (RINGKAS)
+                pw.Text(
+                  'DAFTAR ISI PAKET:',
+                  style: pw.TextStyle(
+                    font: boldFont,
+                    fontSize: 7,
+                    color: _greyColor,
+                  ),
+                ),
+                pw.SizedBox(height: 2),
+                ...order.items.take(3).map(
+                      (item) => pw.Row(
+                        mainAxisAlignment: pw.MainAxisAlignment.spaceBetween,
+                        children: [
+                          pw.Expanded(
+                            child: pw.Text(
+                              '${item.name} (${item.category})',
+                              style: pw.TextStyle(font: font, fontSize: 7),
+                              maxLines: 1,
+                            ),
+                          ),
+                          pw.Text(
+                            'x1',
+                            style: pw.TextStyle(font: boldFont, fontSize: 7),
+                          ),
+                        ],
+                      ),
+                    ),
+                if (order.items.length > 3)
+                  pw.Text(
+                    '+ ${order.items.length - 3} produk lainnya...',
+                    style: pw.TextStyle(
+                      font: font,
+                      fontSize: 6,
+                      color: _greyColor,
+                    ),
+                  ),
+
+                pw.Spacer(),
+
+                // 5. STIKER QR VERIFIKASI & AKTIVASI GARANSI 7 HARI
+                pw.Container(
+                  padding: const pw.EdgeInsets.all(6),
+                  decoration: pw.BoxDecoration(
+                    color: _lightGrey,
+                    border: pw.Border.all(
+                      color: _fontColor,
+                      style: pw.BorderStyle.dashed,
+                      width: 1,
+                    ),
+                    borderRadius: pw.BorderRadius.circular(6),
+                  ),
+                  child: pw.Row(
+                    children: [
+                      // QR CODE
+                      pw.Container(
+                        width: 58,
+                        height: 58,
+                        color: _whiteColor,
+                        padding: const pw.EdgeInsets.all(3),
+                        child: pw.BarcodeWidget(
+                          barcode: pw.Barcode.qrCode(),
+                          data: qrData,
+                          drawText: false,
+                        ),
+                      ),
+                      pw.SizedBox(width: 8),
+                      // EXPLANATION & MANUAL CODE
+                      pw.Expanded(
+                        child: pw.Column(
+                          crossAxisAlignment: pw.CrossAxisAlignment.start,
+                          children: [
+                            pw.Text(
+                              'VERIFIKASI PENERIMAAN',
+                              style: pw.TextStyle(
+                                font: boldFont,
+                                fontSize: 8,
+                                color: _fontColor,
+                              ),
+                            ),
+                            pw.Text(
+                              'Wajib scan via aplikasi Republik Casual untuk konfirmasi paket, aktivasi garansi 7 hari, & unduh invoice.',
+                              style: pw.TextStyle(
+                                font: font,
+                                fontSize: 6.5,
+                                color: _fontColor,
+                              ),
+                            ),
+                            pw.SizedBox(height: 3),
+                            pw.Container(
+                              padding: const pw.EdgeInsets.symmetric(
+                                horizontal: 4,
+                                vertical: 2,
+                              ),
+                              decoration: pw.BoxDecoration(
+                                color: _whiteColor,
+                                borderRadius: pw.BorderRadius.circular(3),
+                                border: pw.Border.all(
+                                  color: _fontColor,
+                                  width: 0.5,
+                                ),
+                              ),
+                              child: pw.Text(
+                                'KODE MANUAL: $manualCode',
+                                style: pw.TextStyle(
+                                  font: boldFont,
+                                  fontSize: 7,
+                                  color: _fontColor,
+                                ),
+                              ),
+                            ),
+                          ],
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+              ],
+            ),
+          );
+        },
+      ),
+    );
+
+    return pdf.save();
+  }
+
   // SAVE AND OPEN PDF
   static Future<void> saveAndOpenPdf(Uint8List bytes, String fileName) async {
-    final dir = await getApplicationDocumentsDirectory();
-    final file = File('${dir.path}/$fileName');
-    await file.writeAsBytes(bytes);
+    if (kIsWeb) {
+      await Printing.layoutPdf(onLayout: (_) => bytes, name: fileName);
+      return;
+    }
+    try {
+      final dir = await getApplicationDocumentsDirectory();
+      final file = File('${dir.path}/$fileName');
+      await file.writeAsBytes(bytes);
+    } catch (_) {}
     await Printing.sharePdf(bytes: bytes, filename: fileName);
   }
 }

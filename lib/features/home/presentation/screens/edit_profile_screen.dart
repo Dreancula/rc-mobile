@@ -1,4 +1,5 @@
 import 'dart:io';
+import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:image_picker/image_picker.dart';
 import '../../../../core/database/hive_db.dart';
@@ -136,7 +137,7 @@ class _EditProfileScreenState extends State<EditProfileScreen> {
                     ),
                     child: ClipRRect(
                       borderRadius: BorderRadius.circular(28),
-                      child: _photoPath != null
+                      child: (!kIsWeb && _photoPath != null)
                           ? Image.file(File(_photoPath!), fit: BoxFit.cover)
                           : const Icon(
                               Icons.person_outline,

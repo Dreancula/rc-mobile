@@ -68,6 +68,16 @@ class OrderModel {
   final String? estimatedDelivery;
   final String? trackingNumber;
 
+  // ===== NEW: QR VERIFICATION & WARRANTY =====
+  final String? qrToken;
+  final String? manualCode;
+  final bool isVerified;
+  final DateTime? verifiedAt;
+  final DateTime? warrantyExpiresAt;
+  final String returnStatus; // 'none', 'requested', 'approved', 'rejected'
+  final String? returnReason;
+  final String? unboxingVideoUrl;
+
   const OrderModel({
     required this.id,
     required this.orderNumber,
@@ -92,7 +102,26 @@ class OrderModel {
     this.courierService,
     this.estimatedDelivery,
     this.trackingNumber,
+    this.qrToken,
+    this.manualCode,
+    this.isVerified = false,
+    this.verifiedAt,
+    this.warrantyExpiresAt,
+    this.returnStatus = 'none',
+    this.returnReason,
+    this.unboxingVideoUrl,
   });
+
+  bool get isWarrantyActive {
+    if (!isVerified || warrantyExpiresAt == null) return false;
+    return DateTime.now().isBefore(warrantyExpiresAt!);
+  }
+
+  Duration? get warrantyRemaining {
+    if (!isWarrantyActive) return null;
+    final diff = warrantyExpiresAt!.difference(DateTime.now());
+    return diff.isNegative ? null : diff;
+  }
 
   OrderModel copyWith({
     String? id,
@@ -118,6 +147,14 @@ class OrderModel {
     String? courierService,
     String? estimatedDelivery,
     String? trackingNumber,
+    String? qrToken,
+    String? manualCode,
+    bool? isVerified,
+    DateTime? verifiedAt,
+    DateTime? warrantyExpiresAt,
+    String? returnStatus,
+    String? returnReason,
+    String? unboxingVideoUrl,
   }) {
     return OrderModel(
       id: id ?? this.id,
@@ -143,44 +180,86 @@ class OrderModel {
       courierService: courierService ?? this.courierService,
       estimatedDelivery: estimatedDelivery ?? this.estimatedDelivery,
       trackingNumber: trackingNumber ?? this.trackingNumber,
+      qrToken: qrToken ?? this.qrToken,
+      manualCode: manualCode ?? this.manualCode,
+      isVerified: isVerified ?? this.isVerified,
+      verifiedAt: verifiedAt ?? this.verifiedAt,
+      warrantyExpiresAt: warrantyExpiresAt ?? this.warrantyExpiresAt,
+      returnStatus: returnStatus ?? this.returnStatus,
+      returnReason: returnReason ?? this.returnReason,
+      unboxingVideoUrl: unboxingVideoUrl ?? this.unboxingVideoUrl,
     );
   }
 
   String get statusDisplay => status.displayName;
 
   factory OrderModel.fromMap(Map<String, dynamic> map) {
+    OrderStatus parseStatus(dynamic val) {
+      if (val is int && val >= 0 && val < OrderStatus.values.length) {
+        return OrderStatus.values[val];
+      }
+      if (val is String) {
+        return OrderStatus.values.firstWhere(
+          (e) => e.name == val,
+          orElse: () => OrderStatus.pending,
+        );
+      }
+      return OrderStatus.pending;
+    }
+
+    PaymentMethod parsePayment(dynamic val) {
+      if (val is int && val >= 0 && val < PaymentMethod.values.length) {
+        return PaymentMethod.values[val];
+      }
+      if (val is String) {
+        return PaymentMethod.values.firstWhere(
+          (e) => e.name == val,
+          orElse: () => PaymentMethod.qris,
+        );
+      }
+      return PaymentMethod.qris;
+    }
+
+    DateTime? parseDate(dynamic val) {
+      if (val == null) return null;
+      if (val is DateTime) return val;
+      return DateTime.tryParse(val.toString());
+    }
+
     return OrderModel(
       id: map['id'] as String,
-      orderNumber: map['orderNumber'] as String? ?? 'RC-000',
-      userId: map['userId'] as String,
-      userName: map['userName'] as String,
-      userAddress: map['userAddress'] as String,
-      userPhone: map['userPhone'] as String,
-      items: (map['items'] as List)
+      orderNumber: (map['order_number'] ?? map['orderNumber']) as String? ?? 'RC-000',
+      userId: (map['user_id'] ?? map['userId']) as String,
+      userName: (map['user_name'] ?? map['userName']) as String,
+      userAddress: (map['user_address'] ?? map['userAddress']) as String,
+      userPhone: (map['user_phone'] ?? map['userPhone']) as String,
+      items: ((map['items'] as List?) ?? [])
           .map((e) => ProductModel.fromMap(e as Map<String, dynamic>))
           .toList(),
-      totalPrice: (map['totalPrice'] as num).toDouble(),
-      shippingCost: (map['shippingCost'] as num?)?.toDouble() ?? 0,
-      actualShippingCost: (map['actualShippingCost'] as num?)?.toDouble() ?? 0,
-      voucherDiscount: (map['voucherDiscount'] as num?)?.toDouble() ?? 0,
-      walletDiscount: (map['walletDiscount'] as num?)?.toDouble() ?? 0,
-      status: OrderStatus.values[map['status'] as int? ?? 0],
-      paymentMethod: PaymentMethod.values[map['paymentMethod'] as int? ?? 0],
-      paymentProof: map['paymentProof'] as String?,
-      orderDate: DateTime.parse(map['orderDate'] as String),
-      paymentDate: map['paymentDate'] != null
-          ? DateTime.parse(map['paymentDate'] as String)
-          : null,
-      shippedDate: map['shippedDate'] != null
-          ? DateTime.parse(map['shippedDate'] as String)
-          : null,
-      deliveredDate: map['deliveredDate'] != null
-          ? DateTime.parse(map['deliveredDate'] as String)
-          : null,
+      totalPrice: ((map['total_price'] ?? map['totalPrice']) as num?)?.toDouble() ?? 0,
+      shippingCost: ((map['shipping_cost'] ?? map['shippingCost']) as num?)?.toDouble() ?? 0,
+      actualShippingCost: ((map['actual_shipping_cost'] ?? map['actualShippingCost']) as num?)?.toDouble() ?? 0,
+      voucherDiscount: ((map['voucher_discount'] ?? map['voucherDiscount']) as num?)?.toDouble() ?? 0,
+      walletDiscount: ((map['wallet_discount'] ?? map['walletDiscount']) as num?)?.toDouble() ?? 0,
+      status: parseStatus(map['status']),
+      paymentMethod: parsePayment(map['payment_method'] ?? map['paymentMethod']),
+      paymentProof: (map['payment_proof'] ?? map['paymentProof']) as String?,
+      orderDate: parseDate(map['order_date'] ?? map['orderDate']) ?? DateTime.now(),
+      paymentDate: parseDate(map['payment_date'] ?? map['paymentDate']),
+      shippedDate: parseDate(map['shipped_date'] ?? map['shippedDate']),
+      deliveredDate: parseDate(map['delivered_date'] ?? map['deliveredDate']),
       courier: map['courier'] as String?,
-      courierService: map['courierService'] as String?,
-      estimatedDelivery: map['estimatedDelivery'] as String?,
-      trackingNumber: map['trackingNumber'] as String?,
+      courierService: (map['courier_service'] ?? map['courierService']) as String?,
+      estimatedDelivery: (map['estimated_delivery'] ?? map['estimatedDelivery']) as String?,
+      trackingNumber: (map['tracking_number'] ?? map['trackingNumber']) as String?,
+      qrToken: (map['qr_token'] ?? map['qrToken']) as String?,
+      manualCode: (map['manual_code'] ?? map['manualCode']) as String?,
+      isVerified: (map['is_verified'] ?? map['isVerified']) as bool? ?? false,
+      verifiedAt: parseDate(map['verified_at'] ?? map['verifiedAt']),
+      warrantyExpiresAt: parseDate(map['warranty_expires_at'] ?? map['warrantyExpiresAt']),
+      returnStatus: (map['return_status'] ?? map['returnStatus']) as String? ?? 'none',
+      returnReason: (map['return_reason'] ?? map['returnReason']) as String?,
+      unboxingVideoUrl: (map['unboxing_video_url'] ?? map['unboxingVideoUrl']) as String?,
     );
   }
 
@@ -209,6 +288,50 @@ class OrderModel {
       'courierService': courierService,
       'estimatedDelivery': estimatedDelivery,
       'trackingNumber': trackingNumber,
+      'qrToken': qrToken,
+      'manualCode': manualCode,
+      'isVerified': isVerified,
+      'verifiedAt': verifiedAt?.toIso8601String(),
+      'warrantyExpiresAt': warrantyExpiresAt?.toIso8601String(),
+      'returnStatus': returnStatus,
+      'returnReason': returnReason,
+      'unboxingVideoUrl': unboxingVideoUrl,
+    };
+  }
+
+  Map<String, dynamic> toSupabaseMap() {
+    return {
+      'id': id,
+      'order_number': orderNumber,
+      'user_id': userId,
+      'user_name': userName,
+      'user_address': userAddress,
+      'user_phone': userPhone,
+      'items': items.map((e) => e.toSupabaseMap()).toList(),
+      'total_price': totalPrice,
+      'shipping_cost': shippingCost,
+      'actual_shipping_cost': actualShippingCost,
+      'voucher_discount': voucherDiscount,
+      'wallet_discount': walletDiscount,
+      'status': status.name,
+      'payment_method': paymentMethod.name,
+      'payment_proof': paymentProof,
+      'order_date': orderDate.toIso8601String(),
+      'payment_date': paymentDate?.toIso8601String(),
+      'shipped_date': shippedDate?.toIso8601String(),
+      'delivered_date': deliveredDate?.toIso8601String(),
+      'courier': courier,
+      'courier_service': courierService,
+      'estimated_delivery': estimatedDelivery,
+      'tracking_number': trackingNumber,
+      'qr_token': qrToken,
+      'manual_code': manualCode,
+      'is_verified': isVerified,
+      'verified_at': verifiedAt?.toIso8601String(),
+      'warranty_expires_at': warrantyExpiresAt?.toIso8601String(),
+      'return_status': returnStatus,
+      'return_reason': returnReason,
+      'unboxing_video_url': unboxingVideoUrl,
     };
   }
 }

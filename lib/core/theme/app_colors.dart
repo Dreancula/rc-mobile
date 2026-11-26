@@ -37,6 +37,7 @@ class AppColors {
   // ===== SEMANTIC COLORS =====
   // Status colors (keeping minimal)
   static const Color error = Color(0xFFE53935);
+  static const Color errorRed = error;
   static const Color success = Color(0xFF43A047);
   static const Color warning = Color(0xFFFF9800);
   static const Color info = Color(0xFF2196F3);

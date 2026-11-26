@@ -25,7 +25,7 @@ class CategoryModel {
     return CategoryModel(
       id: map['id'] as String,
       name: map['name'] as String,
-      iconPath: map['iconPath'] as String?,
+      iconPath: (map['icon_path'] ?? map['iconPath']) as String?,
     );
   }
 
@@ -34,6 +34,14 @@ class CategoryModel {
       'id': id,
       'name': name,
       'iconPath': iconPath,
+    };
+  }
+
+  Map<String, dynamic> toSupabaseMap() {
+    return {
+      'id': id,
+      'name': name,
+      'icon_path': iconPath,
     };
   }
 }

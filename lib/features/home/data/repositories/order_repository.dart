@@ -1,3 +1,4 @@
+import 'dart:math';
 import '../../../../core/database/hive_db.dart';
 import '../../../../core/models/notification_model.dart';
 import '../../../../core/services/notification_service.dart';
@@ -106,6 +107,10 @@ class OrderRepository {
       }
     }
 
+    final randHex = Random().nextInt(0xFFFFFF).toRadixString(16).padLeft(6, '0');
+    final qrToken = 'RC-$orderNumber-$randHex';
+    final manualCode = 'VERIF-${1000 + Random().nextInt(9000)}';
+
     final order = OrderModel(
       id: timestamp,
       orderNumber: orderNumber,
@@ -127,6 +132,9 @@ class OrderRepository {
       courierService: courierService,
       estimatedDelivery: estimatedDelivery,
       orderDate: DateTime.now(),
+      qrToken: qrToken,
+      manualCode: manualCode,
+      isVerified: false,
     );
 
     _orders.insert(0, order);
@@ -268,6 +276,41 @@ class OrderRepository {
     await HiveDb.instance.updateOrderStatus(orderId, newStatus);
     if (trackingNumber.isNotEmpty) {
       await HiveDb.instance.updateOrderTracking(orderId, trackingNumber);
+    }
+  }
+
+  /// Selesaikan pesanan oleh customer via scan QR paket atau opsi tanpa garansi
+  static Future<void> completeOrderWithVerification({
+    required String orderId,
+    required bool isVerified,
+    DateTime? verifiedAt,
+    DateTime? warrantyExpiresAt,
+  }) async {
+    final repo = OrderRepository();
+    final index = repo._orders.indexWhere((o) => o.id == orderId);
+    if (index != -1) {
+      final old = repo._orders[index];
+      final updated = old.copyWith(
+        status: OrderStatus.delivered,
+        deliveredDate: DateTime.now(),
+        isVerified: isVerified,
+        verifiedAt: verifiedAt,
+        warrantyExpiresAt: warrantyExpiresAt,
+      );
+      repo._orders[index] = updated;
+
+      // Tambah poin belanja
+      final points = (updated.totalPrice / 1000).floor();
+      if (points > 0) {
+        final userEmail = repo._db.getUserEmailById(updated.userId);
+        if (userEmail != null) {
+          final currentPoints = repo._db.getPointsBalanceByEmail(userEmail);
+          repo._db.setPointsBalanceByEmail(userEmail, currentPoints + points);
+        }
+      }
+
+      await repo._db.saveOrder(updated); // saveOrder otomatis push ke Supabase!
+      repo._fireStatusNotification(updated, old.status, OrderStatus.delivered);
     }
   }
 

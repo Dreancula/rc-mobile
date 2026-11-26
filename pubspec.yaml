@@ -52,6 +52,13 @@ dependencies:
   geocoding: ^3.0.0
   audioplayers: ^6.1.0
 
+  # Supabase Backend & Database
+  supabase_flutter: ^2.8.0
+  http: ^1.2.0
+  mobile_scanner: ^7.5.0
+  zxing2: ^0.2.4
+  image: 4.8.0
+
 dev_dependencies:
   flutter_test:
     sdk: flutter

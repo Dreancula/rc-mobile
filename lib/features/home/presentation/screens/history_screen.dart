@@ -1,4 +1,6 @@
 import 'package:flutter/material.dart';
+import 'package:image_picker/image_picker.dart';
+import 'package:mobile_scanner/mobile_scanner.dart';
 import '../../../../core/database/hive_db.dart';
 import '../../../../core/theme/app_colors.dart';
 import '../../../../core/theme/app_text_styles.dart';
@@ -6,9 +8,12 @@ import '../../../../core/widgets/product_image.dart';
 import '../../../../core/localization/translations.dart';
 import '../../data/repositories/order_repository.dart';
 import '../../domain/models/order_model.dart';
+import 'package:rc_mobile_v2/features/admin/data/services/pdf_generator.dart';
 import 'chat_screen.dart';
 import 'complaint_screen.dart';
 import 'review_screen.dart';
+import 'qr_scanner_screen.dart';
+import '../../../../core/services/qr_decoder_service.dart';
 
 class HistoryScreen extends StatefulWidget {
   const HistoryScreen({super.key});
@@ -90,38 +95,72 @@ class _HistoryScreenState extends State<HistoryScreen>
   }
 
   void _confirmReceived(OrderModel order) {
-    showDialog(
+    showModalBottomSheet(
       context: context,
-      builder: (ctx) => AlertDialog(
-        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(16)),
-        title: Text(Translations.of('confirm_order', context)),
-        content: Text(Translations.of('order_received_question', context)),
-        actions: [
-          TextButton(
-            onPressed: () => Navigator.pop(ctx),
-            child: Text(Translations.of('cancel', context)),
-          ),
-          ElevatedButton(
-            onPressed: () {
-              _orderRepo.updateOrderStatus(order.id, OrderStatus.delivered);
-              Navigator.pop(ctx);
-              setState(() {});
-            },
-            style: ElevatedButton.styleFrom(
-              backgroundColor: AppColors.pitchBlack,
-              foregroundColor: AppColors.pureWhite,
-              shape: RoundedRectangleBorder(
-                borderRadius: BorderRadius.circular(10),
-              ),
-            ),
-            child: Text(Translations.of('already_received', context)),
-          ),
-        ],
+      isScrollControlled: true,
+      backgroundColor: Colors.transparent,
+      builder: (ctx) => _OrderVerificationSheet(
+        order: order,
+        onVerified: () => setState(() {}),
       ),
     );
   }
 
   void _openComplaint(OrderModel order) {
+    if (!order.isVerified) {
+      showDialog(
+        context: context,
+        builder: (ctx) => AlertDialog(
+          shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(16)),
+          title: const Row(
+            children: [
+              Icon(Icons.info_outline, color: AppColors.error),
+              SizedBox(width: 8),
+              Text('Garansi Tidak Berlaku', style: TextStyle(fontSize: 18, fontWeight: FontWeight.w700)),
+            ],
+          ),
+          content: const Text(
+            'Pesanan ini diselesaikan tanpa verifikasi kode paket kemasan. Sesuai ketentuan, Anda tidak dapat mengajukan komplain atau retur barang. Anda hanya dapat memberikan ulasan produk.',
+            style: TextStyle(fontSize: 14, height: 1.5),
+          ),
+          actions: [
+            TextButton(
+              onPressed: () => Navigator.pop(ctx),
+              child: const Text('Tutup', style: TextStyle(color: AppColors.pitchBlack, fontWeight: FontWeight.w700)),
+            ),
+          ],
+        ),
+      );
+      return;
+    }
+
+    if (!order.isWarrantyActive) {
+      showDialog(
+        context: context,
+        builder: (ctx) => AlertDialog(
+          shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(16)),
+          title: const Row(
+            children: [
+              Icon(Icons.timer_off_outlined, color: AppColors.softGrey),
+              SizedBox(width: 8),
+              Text('Garansi Telah Berakhir', style: TextStyle(fontSize: 18, fontWeight: FontWeight.w700)),
+            ],
+          ),
+          content: const Text(
+            'Masa garansi 7 hari untuk pesanan ini telah berakhir. Batas waktu pengajuan komplain atau retur sudah ditutup.',
+            style: TextStyle(fontSize: 14, height: 1.5),
+          ),
+          actions: [
+            TextButton(
+              onPressed: () => Navigator.pop(ctx),
+              child: const Text('Tutup', style: TextStyle(color: AppColors.pitchBlack, fontWeight: FontWeight.w700)),
+            ),
+          ],
+        ),
+      );
+      return;
+    }
+
     final user = _db.getUserSession();
     if (user == null) return;
     Navigator.push(
@@ -129,7 +168,7 @@ class _HistoryScreenState extends State<HistoryScreen>
       MaterialPageRoute(
         builder: (_) => ComplaintScreen(
           orderId: order.id,
-          orderNumber: order.id.substring(order.id.length - 6),
+          orderNumber: order.orderNumber,
           orderTotal: order.totalPrice,
         ),
       ),
@@ -507,19 +546,20 @@ class _HistoryScreenState extends State<HistoryScreen>
                               ),
                             ],
                           ),
-                          child: Row(
+                          child: const Row(
                             mainAxisSize: MainAxisSize.min,
                             children: [
                               Icon(
-                                Icons.check_circle_outline,
+                                Icons.qr_code_scanner_rounded,
                                 color: AppColors.pureWhite,
                                 size: 16,
                               ),
-                              SizedBox(width: 4),
+                              SizedBox(width: 6),
                               Text(
-                                Translations.of('order_received', context),
-                                style: AppTextStyles.caption.copyWith(
-                                  fontWeight: FontWeight.w600,
+                                'Konfirmasi & Garansi',
+                                style: TextStyle(
+                                  fontWeight: FontWeight.w700,
+                                  fontSize: 12,
                                   color: AppColors.pureWhite,
                                 ),
                               ),
@@ -586,6 +626,8 @@ class _HistoryScreenState extends State<HistoryScreen>
                         ],
                       ),
                       if (order.status == OrderStatus.delivered) ...[
+                        const SizedBox(height: 8),
+                        _buildWarrantyBadge(order),
                         const SizedBox(height: 10),
                         Wrap(
                           spacing: 8,
@@ -774,6 +816,72 @@ class _HistoryScreenState extends State<HistoryScreen>
         ],
       ),
     );
+  }
+
+  Widget _buildWarrantyBadge(OrderModel order) {
+    if (order.isVerified && order.isWarrantyActive) {
+      final days = order.warrantyRemaining?.inDays ?? 0;
+      final hours = (order.warrantyRemaining?.inHours ?? 0).remainder(24);
+      return Container(
+        padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
+        decoration: BoxDecoration(
+          color: AppColors.success.withValues(alpha: 0.1),
+          borderRadius: BorderRadius.circular(8),
+          border: Border.all(color: AppColors.success.withValues(alpha: 0.3)),
+        ),
+        child: Row(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            const Icon(Icons.verified_user_rounded, size: 14, color: AppColors.success),
+            const SizedBox(width: 6),
+            Text(
+              'Garansi Retur Aktif: $days Hari $hours Jam',
+              style: const TextStyle(fontSize: 11, fontWeight: FontWeight.w700, color: AppColors.success),
+            ),
+          ],
+        ),
+      );
+    } else if (!order.isVerified) {
+      return Container(
+        padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
+        decoration: BoxDecoration(
+          color: AppColors.lightGrey,
+          borderRadius: BorderRadius.circular(8),
+          border: Border.all(color: AppColors.borderGrey),
+        ),
+        child: const Row(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            Icon(Icons.remove_circle_outline, size: 14, color: AppColors.softGrey),
+            SizedBox(width: 6),
+            Text(
+              'Tanpa Garansi (Kemasan Tidak Diverifikasi)',
+              style: TextStyle(fontSize: 11, fontWeight: FontWeight.w600, color: AppColors.softGrey),
+            ),
+          ],
+        ),
+      );
+    } else {
+      return Container(
+        padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
+        decoration: BoxDecoration(
+          color: AppColors.lightGrey,
+          borderRadius: BorderRadius.circular(8),
+          border: Border.all(color: AppColors.borderGrey),
+        ),
+        child: const Row(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            Icon(Icons.timer_off_outlined, size: 14, color: AppColors.softGrey),
+            SizedBox(width: 6),
+            Text(
+              'Masa Garansi Retur 7 Hari Berakhir',
+              style: TextStyle(fontSize: 11, fontWeight: FontWeight.w600, color: AppColors.softGrey),
+            ),
+          ],
+        ),
+      );
+    }
   }
 
   void _showOrderDetails(OrderModel order) {
@@ -1008,7 +1116,7 @@ class _OrderDetailsSheet extends StatelessWidget {
                     const SizedBox(height: 16),
                     SizedBox(
                       width: double.infinity,
-                      child: ElevatedButton(
+                      child: ElevatedButton.icon(
                         onPressed: onConfirmReceived,
                         style: ElevatedButton.styleFrom(
                           backgroundColor: AppColors.pitchBlack,
@@ -1019,13 +1127,41 @@ class _OrderDetailsSheet extends StatelessWidget {
                           ),
                           elevation: 0,
                         ),
-                        child: Text(
-                          Translations.of('order_received', context),
-                          style: AppTextStyles.priceTextSmall.copyWith(color: AppColors.pureWhite),
+                        icon: const Icon(Icons.qr_code_scanner_rounded, size: 18),
+                        label: const Text(
+                          'Konfirmasi Selesai & Garansi',
+                          style: TextStyle(fontWeight: FontWeight.w700, fontSize: 14),
                         ),
                       ),
                     ),
                   ],
+                  const SizedBox(height: 12),
+                  SizedBox(
+                    width: double.infinity,
+                    child: OutlinedButton.icon(
+                      onPressed: () async {
+                        try {
+                          final bytes = await PdfGenerator.generateShippingLabelWithQr(order);
+                          await PdfGenerator.saveAndOpenPdf(bytes, 'invoice_${order.orderNumber}.pdf');
+                        } catch (e) {
+                          ScaffoldMessenger.of(context).showSnackBar(
+                            SnackBar(content: Text('Gagal unduh invoice: $e')),
+                          );
+                        }
+                      },
+                      style: OutlinedButton.styleFrom(
+                        foregroundColor: AppColors.pitchBlack,
+                        side: const BorderSide(color: AppColors.pitchBlack, width: 1.2),
+                        padding: const EdgeInsets.symmetric(vertical: 12),
+                        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(10)),
+                      ),
+                      icon: const Icon(Icons.receipt_long_rounded, size: 18),
+                      label: const Text(
+                        'Cetak / Unduh Invoice & Label',
+                        style: TextStyle(fontWeight: FontWeight.w600, fontSize: 13),
+                      ),
+                    ),
+                  ),
                   const SizedBox(height: 24),
                 ],
               ),
@@ -1437,5 +1573,472 @@ class _OrderDetailsSheet extends StatelessWidget {
 
   String _formatPrice(double price) {
     return 'Rp ${price.toStringAsFixed(0).replaceAllMapped(RegExp(r'(\d)(?=(\d{3})+(?!\d))'), (m) => '${m[1]}.')}';
+  }
+}
+
+class _OrderVerificationSheet extends StatefulWidget {
+  final OrderModel order;
+  final VoidCallback onVerified;
+
+  const _OrderVerificationSheet({
+    required this.order,
+    required this.onVerified,
+  });
+
+  @override
+  State<_OrderVerificationSheet> createState() => _OrderVerificationSheetState();
+}
+
+class _OrderVerificationSheetState extends State<_OrderVerificationSheet> {
+  final _codeController = TextEditingController();
+  bool _isVerifying = false;
+  bool _showNoBoxConfirmation = false;
+  String? _errorMessage;
+
+  @override
+  void dispose() {
+    _codeController.dispose();
+    super.dispose();
+  }
+
+  Future<void> _openCameraScanner() async {
+    final result = await Navigator.push<String>(
+      context,
+      MaterialPageRoute(builder: (ctx) => const QrScannerScreen()),
+    );
+    if (result != null && result.isNotEmpty) {
+      _codeController.text = result;
+      _verifyWithCode();
+    }
+  }
+
+  Future<void> _pickFromGalleryDirect() async {
+    try {
+      final picker = ImagePicker();
+      final XFile? image = await picker.pickImage(
+        source: ImageSource.gallery,
+        imageQuality: 100,
+      );
+      if (image == null) return;
+
+      setState(() {
+        _isVerifying = true;
+        _errorMessage = null;
+      });
+
+      String? detectedCode;
+
+      // 1. Pure Dart decoder (100% jalan di Windows Desktop, Web, Android, iOS)
+      try {
+        final bytes = await image.readAsBytes();
+        detectedCode = QrDecoderService.decodeFromBytes(bytes);
+      } catch (_) {}
+
+      // 2. Mobile scanner fallback (Android / iOS)
+      if (detectedCode == null || detectedCode.isEmpty) {
+        try {
+          final controller = MobileScannerController();
+          final capture = await controller.analyzeImage(image.path);
+          await controller.dispose();
+          if (capture != null && capture.barcodes.isNotEmpty) {
+            for (final b in capture.barcodes) {
+              final val = b.rawValue;
+              if (val != null && val.trim().isNotEmpty) {
+                detectedCode = val.trim();
+                break;
+              }
+            }
+          }
+        } catch (_) {}
+      }
+
+      if (!mounted) return;
+      setState(() => _isVerifying = false);
+
+      if (detectedCode != null && detectedCode.isNotEmpty) {
+        _codeController.text = detectedCode;
+        _verifyWithCode();
+        return;
+      }
+
+      setState(() {
+        _errorMessage =
+            'Tidak ditemukan kode QR pada foto tersebut. Pastikan foto tegak lurus dan jelas, atau masukkan kode manual.';
+      });
+    } catch (e) {
+      if (mounted) {
+        setState(() {
+          _isVerifying = false;
+          _errorMessage = 'Gagal menganalisis foto: $e';
+        });
+      }
+    }
+  }
+
+  void _verifyWithCode() async {
+    final entered = _codeController.text.trim().toUpperCase();
+    if (entered.isEmpty) {
+      setState(() => _errorMessage = 'Masukkan kode verifikasi dari stiker paket');
+      return;
+    }
+
+    final manualCode = (widget.order.manualCode ?? '').toUpperCase();
+    final qrToken = (widget.order.qrToken ?? '').toUpperCase();
+    final orderNum = widget.order.orderNumber.toUpperCase();
+
+    // Validasi apakah kode cocok dengan kode manual atau token QR atau mengandung no pesanan
+    final isMatch = entered == manualCode ||
+        entered == qrToken ||
+        entered.contains(manualCode) ||
+        entered.contains(qrToken) ||
+        (entered.contains('VERIF') && entered.contains(orderNum));
+
+    if (!isMatch) {
+      setState(() {
+        _errorMessage = 'Kode verifikasi tidak cocok dengan stiker paket pesanan ini.';
+      });
+      return;
+    }
+
+    setState(() {
+      _isVerifying = true;
+      _errorMessage = null;
+    });
+
+    final now = DateTime.now();
+    final warrantyExp = now.add(const Duration(days: 7));
+
+    await OrderRepository.completeOrderWithVerification(
+      orderId: widget.order.id,
+      isVerified: true,
+      verifiedAt: now,
+      warrantyExpiresAt: warrantyExp,
+    );
+
+    if (!mounted) return;
+    Navigator.pop(context);
+    widget.onVerified();
+
+    showDialog(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(16)),
+        title: const Row(
+          children: [
+            Icon(Icons.verified_rounded, color: AppColors.success, size: 26),
+            SizedBox(width: 8),
+            Text('Paket Terverifikasi!', style: TextStyle(fontSize: 18, fontWeight: FontWeight.w700)),
+          ],
+        ),
+        content: Text(
+          'Pesanan ${widget.order.orderNumber} telah berhasil diselesaikan.\n\n🛡️ Garansi 7 Hari Anda telah AKTIF! Jika ada kendala produk, Anda berhak mengajukan retur atau komplain hingga 7 hari ke depan.',
+          style: const TextStyle(fontSize: 14, height: 1.5),
+        ),
+        actions: [
+          ElevatedButton(
+            onPressed: () => Navigator.pop(ctx),
+            style: ElevatedButton.styleFrom(
+              backgroundColor: AppColors.pitchBlack,
+              foregroundColor: AppColors.pureWhite,
+              shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(10)),
+            ),
+            child: const Text('Tutup'),
+          ),
+        ],
+      ),
+    );
+  }
+
+  void _completeWithoutWarranty() async {
+    setState(() => _isVerifying = true);
+
+    await OrderRepository.completeOrderWithVerification(
+      orderId: widget.order.id,
+      isVerified: false,
+      verifiedAt: DateTime.now(),
+      warrantyExpiresAt: null,
+    );
+
+    if (!mounted) return;
+    Navigator.pop(context);
+    widget.onVerified();
+
+    ScaffoldMessenger.of(context).showSnackBar(
+      const SnackBar(
+        content: Text('Pesanan diselesaikan tanpa garansi. Anda dapat memberikan review produk.'),
+        behavior: SnackBarBehavior.floating,
+      ),
+    );
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return Container(
+      padding: EdgeInsets.only(
+        bottom: MediaQuery.of(context).viewInsets.bottom + 20,
+        top: 20,
+        left: 20,
+        right: 20,
+      ),
+      decoration: const BoxDecoration(
+        color: AppColors.pureWhite,
+        borderRadius: BorderRadius.vertical(top: Radius.circular(24)),
+      ),
+      child: SingleChildScrollView(
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Center(
+              child: Container(
+                width: 40,
+                height: 4,
+                decoration: BoxDecoration(
+                  color: AppColors.borderGrey,
+                  borderRadius: BorderRadius.circular(2),
+                ),
+              ),
+            ),
+            const SizedBox(height: 16),
+            Row(
+              children: [
+                Container(
+                  padding: const EdgeInsets.all(10),
+                  decoration: BoxDecoration(
+                    gradient: AppColors.blackGradient,
+                    borderRadius: BorderRadius.circular(12),
+                  ),
+                  child: const Icon(Icons.qr_code_scanner_rounded, color: AppColors.pureWhite, size: 22),
+                ),
+                const SizedBox(width: 12),
+                Expanded(
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      const Text(
+                        'Konfirmasi Penerimaan Paket',
+                        style: TextStyle(fontSize: 17, fontWeight: FontWeight.w700, color: AppColors.pitchBlack),
+                      ),
+                      Text(
+                        'No. Pesanan: ${widget.order.orderNumber}',
+                        style: const TextStyle(fontSize: 13, color: AppColors.softGrey),
+                      ),
+                    ],
+                  ),
+                ),
+              ],
+            ),
+            const SizedBox(height: 20),
+
+            if (!_showNoBoxConfirmation) ...[
+              Container(
+                padding: const EdgeInsets.all(14),
+                decoration: BoxDecoration(
+                  color: AppColors.lightGrey.withValues(alpha: 0.6),
+                  borderRadius: BorderRadius.circular(14),
+                  border: Border.all(color: AppColors.borderGrey),
+                ),
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    const Row(
+                      children: [
+                        Icon(Icons.shield_outlined, size: 16, color: AppColors.pitchBlack),
+                        SizedBox(width: 6),
+                        Text(
+                          'Aktivasi Garansi Retur 7 Hari',
+                          style: TextStyle(fontWeight: FontWeight.w700, fontSize: 13, color: AppColors.pitchBlack),
+                        ),
+                      ],
+                    ),
+                    const SizedBox(height: 6),
+                    const Text(
+                      'Pindai stiker QR pada paket menggunakan kamera, pilih foto dari galeri, atau ketik kode manual.',
+                      style: TextStyle(fontSize: 12, color: AppColors.softGrey, height: 1.4),
+                    ),
+                    const SizedBox(height: 14),
+
+                    // Opsi Scan Kamera & Foto Galeri
+                    Row(
+                      children: [
+                        Expanded(
+                          child: ElevatedButton.icon(
+                            onPressed: _isVerifying ? null : _openCameraScanner,
+                            style: ElevatedButton.styleFrom(
+                              backgroundColor: AppColors.pitchBlack,
+                              foregroundColor: AppColors.pureWhite,
+                              padding: const EdgeInsets.symmetric(vertical: 12),
+                              shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(10)),
+                              elevation: 0,
+                            ),
+                            icon: const Icon(Icons.qr_code_scanner_rounded, size: 18),
+                            label: const Text(
+                              'Scan Kamera',
+                              style: TextStyle(fontWeight: FontWeight.w700, fontSize: 13),
+                            ),
+                          ),
+                        ),
+                        const SizedBox(width: 10),
+                        Expanded(
+                          child: OutlinedButton.icon(
+                            onPressed: _isVerifying ? null : _pickFromGalleryDirect,
+                            style: OutlinedButton.styleFrom(
+                              foregroundColor: AppColors.pitchBlack,
+                              backgroundColor: AppColors.pureWhite,
+                              side: const BorderSide(color: AppColors.borderGrey, width: 1.5),
+                              padding: const EdgeInsets.symmetric(vertical: 12),
+                              shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(10)),
+                            ),
+                            icon: const Icon(Icons.photo_library_outlined, size: 18),
+                            label: const Text(
+                              'Foto Galeri',
+                              style: TextStyle(fontWeight: FontWeight.w700, fontSize: 13),
+                            ),
+                          ),
+                        ),
+                      ],
+                    ),
+
+                    const SizedBox(height: 14),
+                    Row(
+                      children: [
+                        const Expanded(child: Divider(color: AppColors.borderGrey)),
+                        Padding(
+                          padding: const EdgeInsets.symmetric(horizontal: 8),
+                          child: Text(
+                            'ATAU KODE MANUAL',
+                            style: TextStyle(fontSize: 11, fontWeight: FontWeight.w600, color: AppColors.softGrey),
+                          ),
+                        ),
+                        const Expanded(child: Divider(color: AppColors.borderGrey)),
+                      ],
+                    ),
+                    const SizedBox(height: 12),
+
+                    TextField(
+                      controller: _codeController,
+                      textCapitalization: TextCapitalization.characters,
+                      style: const TextStyle(fontWeight: FontWeight.w700, letterSpacing: 2, fontSize: 16),
+                      decoration: InputDecoration(
+                        hintText: 'Contoh: VERIF-1234',
+                        hintStyle: const TextStyle(color: AppColors.softGrey, letterSpacing: 0, fontSize: 14),
+                        filled: true,
+                        fillColor: AppColors.pureWhite,
+                        contentPadding: const EdgeInsets.symmetric(horizontal: 14, vertical: 12),
+                        border: OutlineInputBorder(
+                          borderRadius: BorderRadius.circular(10),
+                          borderSide: const BorderSide(color: AppColors.borderGrey),
+                        ),
+                        focusedBorder: OutlineInputBorder(
+                          borderRadius: BorderRadius.circular(10),
+                          borderSide: const BorderSide(color: AppColors.pitchBlack, width: 1.5),
+                        ),
+                      ),
+                    ),
+                    if (_errorMessage != null) ...[
+                      const SizedBox(height: 8),
+                      Text(
+                        _errorMessage!,
+                        style: const TextStyle(color: AppColors.error, fontSize: 12, fontWeight: FontWeight.w500),
+                      ),
+                    ],
+                  ],
+                ),
+              ),
+              const SizedBox(height: 16),
+              SizedBox(
+                width: double.infinity,
+                height: 50,
+                child: ElevatedButton.icon(
+                  onPressed: _isVerifying ? null : _verifyWithCode,
+                  style: ElevatedButton.styleFrom(
+                    backgroundColor: AppColors.pitchBlack,
+                    foregroundColor: AppColors.pureWhite,
+                    shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
+                    elevation: 0,
+                  ),
+                  icon: _isVerifying
+                      ? const SizedBox(width: 18, height: 18, child: CircularProgressIndicator(strokeWidth: 2, valueColor: AlwaysStoppedAnimation(Colors.white)))
+                      : const Icon(Icons.verified_user_rounded, size: 18),
+                  label: const Text('Verifikasi & Aktifkan Garansi', style: TextStyle(fontWeight: FontWeight.w700, fontSize: 14)),
+                ),
+              ),
+              const SizedBox(height: 16),
+              Center(
+                child: TextButton(
+                  onPressed: () => setState(() => _showNoBoxConfirmation = true),
+                  child: const Text(
+                    'Bungkus paket sudah dibuang atau hilang?',
+                    style: TextStyle(fontSize: 13, color: AppColors.softGrey, decoration: TextDecoration.underline),
+                  ),
+                ),
+              ),
+            ] else ...[
+              Container(
+                padding: const EdgeInsets.all(16),
+                decoration: BoxDecoration(
+                  color: AppColors.error.withValues(alpha: 0.08),
+                  borderRadius: BorderRadius.circular(14),
+                  border: Border.all(color: AppColors.error.withValues(alpha: 0.2)),
+                ),
+                child: const Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Row(
+                      children: [
+                        Icon(Icons.warning_amber_rounded, size: 20, color: AppColors.error),
+                        SizedBox(width: 8),
+                        Text(
+                          'Peringatan Garansi & Retur',
+                          style: TextStyle(fontWeight: FontWeight.w700, fontSize: 14, color: AppColors.error),
+                        ),
+                      ],
+                    ),
+                    SizedBox(height: 8),
+                    Text(
+                      'Jika Anda menyelesaikan pesanan tanpa verifikasi stiker paket kemasan, Anda TIDAK DAPAT mengajukan komplain atau retur barang. Anda hanya dapat memberikan ulasan produk.\n\nApakah Anda tetap ingin menyelesaikan pesanan?',
+                      style: TextStyle(fontSize: 13, color: AppColors.pitchBlack, height: 1.5),
+                    ),
+                  ],
+                ),
+              ),
+              const SizedBox(height: 16),
+              Row(
+                children: [
+                  Expanded(
+                    child: OutlinedButton(
+                      onPressed: () => setState(() => _showNoBoxConfirmation = false),
+                      style: OutlinedButton.styleFrom(
+                        foregroundColor: AppColors.pitchBlack,
+                        side: const BorderSide(color: AppColors.borderGrey),
+                        padding: const EdgeInsets.symmetric(vertical: 14),
+                        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
+                      ),
+                      child: const Text('Kembali', style: TextStyle(fontWeight: FontWeight.w600)),
+                    ),
+                  ),
+                  const SizedBox(width: 12),
+                  Expanded(
+                    child: ElevatedButton(
+                      onPressed: _isVerifying ? null : _completeWithoutWarranty,
+                      style: ElevatedButton.styleFrom(
+                        backgroundColor: AppColors.error,
+                        foregroundColor: AppColors.pureWhite,
+                        padding: const EdgeInsets.symmetric(vertical: 14),
+                        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
+                        elevation: 0,
+                      ),
+                      child: _isVerifying
+                          ? const SizedBox(width: 18, height: 18, child: CircularProgressIndicator(strokeWidth: 2, valueColor: AlwaysStoppedAnimation(Colors.white)))
+                          : const Text('Tetap Selesai', style: TextStyle(fontWeight: FontWeight.w700)),
+                    ),
+                  ),
+                ],
+              ),
+            ],
+          ],
+        ),
+      ),
+    );
   }
 }
