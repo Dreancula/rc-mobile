@@ -93,6 +93,18 @@ flutter run --dart-define=GEMINI_API_KEY=your_gemini_api_key
 
 ---
 
+## 📦 Download APK (GitHub Releases)
+
+Pre-built Android APKs are available on the [Releases Page](https://github.com/Dreancula/rc-mobile/releases):
+
+| File | Size | Description |
+|---|---|---|
+| **`app-arm64-v8a-release.apk`** | 39.1 MB | **Recommended** — For 99% of modern Android smartphones (Samsung, Xiaomi, OPPO, Vivo, Realme, POCO, etc.) |
+| `app-armeabi-v7a-release.apk` | 36.0 MB | *(Optional)* — For older 32-bit Android devices |
+| `app-x86_64-release.apk` | 41.5 MB | *(Optional)* — For PC/Laptop Android emulators |
+
+---
+
 ## 🔐 Demo Accounts (Auto-Seeded)
 
 | Role | Email | Password | Notes |
