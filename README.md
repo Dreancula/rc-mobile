@@ -67,16 +67,29 @@ lib/
 
 ---
 
+## ☁️ Cloud Backend & Live Integrations
+
+- **Supabase Project URL:** `https://auyclavwhmlpwbixgrrs.supabase.co`
+- **Supabase Dashboard:** https://supabase.com/dashboard/project/auyclavwhmlpwbixgrrs
+- **Database Tables:**
+  - `categories` — Product categories synced two-way with Hive
+  - `products` — Catalog items, stock per size, pricing & metadata
+  - `orders` — Transactions, shipping tracking, QR tokens (`qr_token`, `manual_code`), 7-day warranty (`is_verified`, `warranty_expires_at`), and return status
+  - `otp_codes` — 6-digit Gmail OTP verification codes with 5-minute expiry
+- **Google Sheets Live Report:** [Laporan Penjualan Republik Casual](https://docs.google.com/spreadsheets/d/1aU_Lad9XILvsKVVLuQ6HXnVC9wv8u_OXGJMECI27Nkk/edit?usp=sharing) (Multi-tab auto-sync via Google Apps Script)
+
+---
+
 ## 🚀 Quick Start
 
 ```bash
-git clone <repo-url>
+git clone https://github.com/Dreancula/rc-mobile.git
 cd rc_mobile_v2
 flutter pub get
-flutter run
+flutter run --dart-define=GEMINI_API_KEY=your_gemini_api_key
 ```
 
-> **Note:** Configure your own Supabase URL/key in `lib/core/services/supabase_service.dart`, Gemini API key in `lib/core/services/gemini_ai_service.dart`, and Google Apps Script webhook URLs before deploying to production.
+> **Security Note:** Never commit private API keys (`GEMINI_API_KEY`) or Supabase `service_role` keys to GitHub. Pass `GEMINI_API_KEY` via `--dart-define` when running or building releases.
 
 ---
 
