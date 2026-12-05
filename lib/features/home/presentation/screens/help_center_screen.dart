@@ -13,7 +13,7 @@ class HelpCenterScreen extends StatelessWidget {
     },
     {
       'q': 'Metode pembayaran apa saja yang tersedia?',
-      'a': 'Saat ini tersedia pembayaran melalui QRIS dan COD (Bayar di Tempat).',
+      'a': 'Saat ini tersedia pembayaran melalui Dompet Digital RC dan COD (Bayar di Tempat).',
     },
     {
       'q': 'Berapa lama estimasi pengiriman?',
@@ -21,7 +21,7 @@ class HelpCenterScreen extends StatelessWidget {
     },
     {
       'q': 'Bagaimana cara menggunakan voucher diskon?',
-      'a': 'Voucher diskon dapat digunakan saat checkout dengan metode pembayaran QRIS. Voucher akan otomatis terdeteksi jika tersedia.',
+      'a': 'Voucher diskon dapat digunakan saat checkout menggunakan Dompet Digital RC atau COD. Voucher akan otomatis terdeteksi jika tersedia.',
     },
     {
       'q': 'Bagaimana cara menghubungi admin?',

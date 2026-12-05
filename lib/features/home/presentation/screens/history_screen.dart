@@ -1604,7 +1604,13 @@ class _OrderVerificationSheetState extends State<_OrderVerificationSheet> {
   Future<void> _openCameraScanner() async {
     final result = await Navigator.push<String>(
       context,
-      MaterialPageRoute(builder: (ctx) => const QrScannerScreen()),
+      MaterialPageRoute(
+        builder: (ctx) => QrScannerScreen(
+          expectedOrderNumber: widget.order.orderNumber,
+          expectedManualCode: widget.order.manualCode,
+          expectedQrToken: widget.order.qrToken,
+        ),
+      ),
     );
     if (result != null && result.isNotEmpty) {
       _codeController.text = result;
@@ -1637,8 +1643,13 @@ class _OrderVerificationSheetState extends State<_OrderVerificationSheet> {
       // 2. Mobile scanner fallback (Android / iOS)
       if (detectedCode == null || detectedCode.isEmpty) {
         try {
-          final controller = MobileScannerController();
-          final capture = await controller.analyzeImage(image.path);
+          final controller = MobileScannerController(
+            formats: const [BarcodeFormat.qrCode],
+          );
+          final capture = await controller.analyzeImage(
+            image.path,
+            formats: const [BarcodeFormat.qrCode],
+          );
           await controller.dispose();
           if (capture != null && capture.barcodes.isNotEmpty) {
             for (final b in capture.barcodes) {
@@ -1682,16 +1693,18 @@ class _OrderVerificationSheetState extends State<_OrderVerificationSheet> {
       return;
     }
 
-    final manualCode = (widget.order.manualCode ?? '').toUpperCase();
-    final qrToken = (widget.order.qrToken ?? '').toUpperCase();
-    final orderNum = widget.order.orderNumber.toUpperCase();
+    final manualCode = (widget.order.manualCode ?? '').trim().toUpperCase();
+    final qrToken = (widget.order.qrToken ?? '').trim().toUpperCase();
+    final orderNum = widget.order.orderNumber.trim().toUpperCase();
 
     // Validasi apakah kode cocok dengan kode manual atau token QR atau mengandung no pesanan
-    final isMatch = entered == manualCode ||
-        entered == qrToken ||
-        entered.contains(manualCode) ||
-        entered.contains(qrToken) ||
-        (entered.contains('VERIF') && entered.contains(orderNum));
+    final isMatch = (manualCode.isNotEmpty &&
+            (entered == manualCode || entered.contains(manualCode))) ||
+        (qrToken.isNotEmpty &&
+            (entered == qrToken || entered.contains(qrToken))) ||
+        (orderNum.isNotEmpty &&
+            entered.contains('VERIF') &&
+            entered.contains(orderNum));
 
     if (!isMatch) {
       setState(() {

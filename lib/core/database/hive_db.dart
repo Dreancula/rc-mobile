@@ -168,6 +168,7 @@ class HiveDb {
     await _seedAdminUser();
     await _seedCategories();
     await _seedProducts();
+    await _seedDemoData();
   }
 
   Future<void> _checkAndMigrate() async {
@@ -318,6 +319,354 @@ class HiveDb {
         product['id'],
         ProductModel.fromMap(product),
       );
+    }
+  }
+
+  Future<void> _seedDemoData() async {
+    // 1. Seed Demo Customer Accounts
+    if (!usersBox.containsKey('dean@user.com')) {
+      await usersBox.put('dean@user.com', {
+        'id': 'user_demo_1',
+        'name': 'Dean Pratama',
+        'email': 'dean@user.com',
+        'password': 'user123',
+        'role': 'user',
+        'isActive': true,
+        'isEmailVerified': true,
+        'isPhoneVerified': true,
+        'address': 'Jl. Sudirman No. 45, Jakarta Selatan',
+        'phone': '081234567890',
+        'province': 'DKI Jakarta',
+        'city': 'Jakarta Selatan',
+        'walletBalance': 500000.0,
+        'points': 150,
+        'redeemedVouchers': <String>[],
+      });
+    }
+
+    if (!usersBox.containsKey('siti@user.com')) {
+      await usersBox.put('siti@user.com', {
+        'id': 'user_demo_2',
+        'name': 'Siti Rahma',
+        'email': 'siti@user.com',
+        'password': 'user123',
+        'role': 'user',
+        'isActive': true,
+        'isEmailVerified': true,
+        'isPhoneVerified': true,
+        'address': 'Jl. Dago No. 12, Bandung',
+        'phone': '081398765432',
+        'province': 'Jawa Barat',
+        'city': 'Bandung',
+        'walletBalance': 250000.0,
+        'points': 80,
+        'redeemedVouchers': <String>[],
+      });
+    }
+
+    // 2. Seed Vouchers
+    if (!vouchersBox.containsKey('seed_v_1')) {
+      final nowStr = DateTime.now().toIso8601String();
+      await vouchersBox.put('seed_v_1', {
+        'id': 'seed_v_1',
+        'name': 'RCWEEKEND15',
+        'discountPercent': 15.0,
+        'isActive': true,
+        'isPointExchange': false,
+        'createdAt': nowStr,
+      });
+      await vouchersBox.put('seed_v_2', {
+        'id': 'seed_v_2',
+        'name': 'STREETWEAR20',
+        'discountPercent': 20.0,
+        'isActive': true,
+        'isPointExchange': true,
+        'pointCost': 50,
+        'createdAt': nowStr,
+      });
+      await vouchersBox.put('seed_v_3', {
+        'id': 'seed_v_3',
+        'name': 'NEWMEMBER10',
+        'discountPercent': 10.0,
+        'isActive': true,
+        'isPointExchange': false,
+        'createdAt': nowStr,
+      });
+    }
+
+    // 3. Seed Demo Orders across statuses (Delivered + Active Warranty, Shipped with QR, Processing, Unverified)
+    final existingOrd1 = ordersBox.get('seed_ord_1');
+    final needsOrderSeed = !ordersBox.containsKey('seed_ord_1') ||
+        (existingOrd1 != null &&
+            (existingOrd1.userId == 'dean@user.com' ||
+                existingOrd1.paymentMethod == PaymentMethod.qris));
+    if (needsOrderSeed) {
+      final now = DateTime.now();
+      final p1 = productsBox.get('prod_1') as ProductModel?;
+      final p2 = productsBox.get('prod_2') as ProductModel?;
+      final p3 = productsBox.get('prod_3') as ProductModel?;
+      final p4 = productsBox.get('prod_4') as ProductModel?;
+      final p5 = productsBox.get('prod_5') as ProductModel?;
+
+      if (p1 != null && p2 != null && p3 != null && p4 != null && p5 != null) {
+        final demoOrders = [
+          OrderModel(
+            id: 'seed_ord_1',
+            orderNumber: 'RC-DEMO-101',
+            userId: 'user_demo_1',
+            userName: 'Dean Pratama',
+            userAddress: 'Jl. Sudirman No. 45, Jakarta Selatan',
+            userPhone: '081234567890',
+            items: [p4, p5],
+            totalPrice: p4.price + p5.price + 15000,
+            shippingCost: 15000,
+            actualShippingCost: 15000,
+            status: OrderStatus.delivered,
+            paymentMethod: PaymentMethod.wallet,
+            orderDate: now.subtract(const Duration(days: 3)),
+            paymentDate: now.subtract(const Duration(days: 3)),
+            shippedDate: now.subtract(const Duration(days: 2)),
+            deliveredDate: now.subtract(const Duration(days: 1)),
+            courier: 'JNE',
+            courierService: 'REG',
+            estimatedDelivery: '2-3 Hari',
+            trackingNumber: 'RC-TRK-DEMO101',
+            qrToken: 'RC-RC-DEMO-101-VERIF101A',
+            manualCode: 'VERIF-101A',
+            isVerified: true,
+            verifiedAt: now.subtract(const Duration(days: 1)),
+            warrantyExpiresAt: now.add(const Duration(days: 6)),
+          ),
+          OrderModel(
+            id: 'seed_ord_2',
+            orderNumber: 'RC-DEMO-102',
+            userId: 'user_demo_1',
+            userName: 'Dean Pratama',
+            userAddress: 'Jl. Sudirman No. 45, Jakarta Selatan',
+            userPhone: '081234567890',
+            items: [p1, p2],
+            totalPrice: p1.price + p2.price + 15000,
+            shippingCost: 15000,
+            actualShippingCost: 15000,
+            status: OrderStatus.shipped,
+            paymentMethod: PaymentMethod.wallet,
+            orderDate: now.subtract(const Duration(days: 2)),
+            paymentDate: now.subtract(const Duration(days: 2)),
+            shippedDate: now.subtract(const Duration(days: 1)),
+            courier: 'J&T Express',
+            courierService: 'EZ',
+            estimatedDelivery: '1-2 Hari',
+            trackingNumber: 'RC-TRK-DEMO102',
+            qrToken: 'RC-RC-DEMO-102-VERIF102B',
+            manualCode: 'VERIF-102B',
+            isVerified: false,
+          ),
+          OrderModel(
+            id: 'seed_ord_3',
+            orderNumber: 'RC-DEMO-103',
+            userId: 'user_demo_2',
+            userName: 'Siti Rahma',
+            userAddress: 'Jl. Dago No. 12, Bandung',
+            userPhone: '081398765432',
+            items: [p3],
+            totalPrice: p3.price + 15000,
+            shippingCost: 15000,
+            actualShippingCost: 15000,
+            status: OrderStatus.delivered,
+            paymentMethod: PaymentMethod.cod,
+            orderDate: now.subtract(const Duration(days: 5)),
+            paymentDate: now.subtract(const Duration(days: 3)),
+            shippedDate: now.subtract(const Duration(days: 4)),
+            deliveredDate: now.subtract(const Duration(days: 3)),
+            courier: 'SiCepat',
+            courierService: 'REG',
+            estimatedDelivery: '2-3 Hari',
+            trackingNumber: 'RC-TRK-DEMO103',
+            qrToken: 'RC-RC-DEMO-103-VERIF103C',
+            manualCode: 'VERIF-103C',
+            isVerified: true,
+            verifiedAt: now.subtract(const Duration(days: 3)),
+            warrantyExpiresAt: now.add(const Duration(days: 4)),
+          ),
+          OrderModel(
+            id: 'seed_ord_4',
+            orderNumber: 'RC-DEMO-104',
+            userId: 'user_demo_2',
+            userName: 'Siti Rahma',
+            userAddress: 'Jl. Dago No. 12, Bandung',
+            userPhone: '081398765432',
+            items: [p1],
+            totalPrice: p1.price + 15000,
+            shippingCost: 15000,
+            actualShippingCost: 15000,
+            status: OrderStatus.processing,
+            paymentMethod: PaymentMethod.wallet,
+            orderDate: now.subtract(const Duration(hours: 10)),
+            paymentDate: now.subtract(const Duration(hours: 9)),
+            courier: 'JNE',
+            courierService: 'REG',
+            estimatedDelivery: '2-3 Hari',
+            qrToken: 'RC-RC-DEMO-104-VERIF104D',
+            manualCode: 'VERIF-104D',
+          ),
+          OrderModel(
+            id: 'seed_ord_5',
+            orderNumber: 'RC-DEMO-105',
+            userId: 'user_demo_1',
+            userName: 'Dean Pratama',
+            userAddress: 'Jl. Sudirman No. 45, Jakarta Selatan',
+            userPhone: '081234567890',
+            items: [p5],
+            totalPrice: p5.price + 15000,
+            shippingCost: 15000,
+            actualShippingCost: 15000,
+            status: OrderStatus.delivered,
+            paymentMethod: PaymentMethod.cod,
+            orderDate: now.subtract(const Duration(days: 6)),
+            paymentDate: now.subtract(const Duration(days: 4)),
+            shippedDate: now.subtract(const Duration(days: 5)),
+            deliveredDate: now.subtract(const Duration(days: 4)),
+            courier: 'JNE',
+            courierService: 'REG',
+            estimatedDelivery: '2-3 Hari',
+            trackingNumber: 'RC-TRK-DEMO105',
+            qrToken: 'RC-RC-DEMO-105-VERIF105E',
+            manualCode: 'VERIF-105E',
+            isVerified: false,
+            verifiedAt: now.subtract(const Duration(days: 4)),
+            warrantyExpiresAt: null,
+          ),
+        ];
+
+        for (final ord in demoOrders) {
+          await ordersBox.put(ord.id, ord);
+        }
+      }
+    }
+
+    // Seed pesanan demo untuk akun user yang sedang aktif login jika belum punya order
+    final activeSession = getUserSession();
+    if (activeSession != null && activeSession['role'] != 'admin') {
+      final activeId = activeSession['id']?.toString() ?? '';
+      final activeName = activeSession['name']?.toString() ?? 'Customer';
+      final activeAddress =
+          activeSession['address']?.toString() ?? 'Jakarta, Indonesia';
+      final activePhone =
+          activeSession['phone']?.toString() ?? '081234567890';
+      if (activeId.isNotEmpty &&
+          ordersBox.values.where((o) => o.userId == activeId).isEmpty) {
+        final now = DateTime.now();
+        final p1 = productsBox.get('prod_1') as ProductModel?;
+        final p4 = productsBox.get('prod_4') as ProductModel?;
+        if (p1 != null && p4 != null) {
+          await ordersBox.put(
+            'seed_active_${activeId}_1',
+            OrderModel(
+              id: 'seed_active_${activeId}_1',
+              orderNumber: 'RC-MY-101',
+              userId: activeId,
+              userName: activeName,
+              userAddress: activeAddress,
+              userPhone: activePhone,
+              items: [p4],
+              totalPrice: p4.price + 15000,
+              shippingCost: 15000,
+              actualShippingCost: 15000,
+              status: OrderStatus.delivered,
+              paymentMethod: PaymentMethod.wallet,
+              orderDate: now.subtract(const Duration(days: 2)),
+              paymentDate: now.subtract(const Duration(days: 2)),
+              shippedDate: now.subtract(const Duration(days: 1)),
+              deliveredDate: now.subtract(const Duration(hours: 12)),
+              courier: 'JNE',
+              courierService: 'REG',
+              estimatedDelivery: '2-3 Hari',
+              trackingNumber: 'RC-TRK-MY101',
+              qrToken: 'RC-RC-MY-101-VERIFMY01',
+              manualCode: 'VERIF-MY01',
+              isVerified: true,
+              verifiedAt: now.subtract(const Duration(hours: 12)),
+              warrantyExpiresAt: now.add(const Duration(days: 6)),
+            ),
+          );
+          await ordersBox.put(
+            'seed_active_${activeId}_2',
+            OrderModel(
+              id: 'seed_active_${activeId}_2',
+              orderNumber: 'RC-MY-102',
+              userId: activeId,
+              userName: activeName,
+              userAddress: activeAddress,
+              userPhone: activePhone,
+              items: [p1],
+              totalPrice: p1.price + 15000,
+              shippingCost: 15000,
+              actualShippingCost: 15000,
+              status: OrderStatus.shipped,
+              paymentMethod: PaymentMethod.wallet,
+              orderDate: now.subtract(const Duration(days: 1)),
+              paymentDate: now.subtract(const Duration(days: 1)),
+              shippedDate: now.subtract(const Duration(hours: 5)),
+              courier: 'J&T Express',
+              courierService: 'EZ',
+              estimatedDelivery: '1-2 Hari',
+              trackingNumber: 'RC-TRK-MY102',
+              qrToken: 'RC-RC-MY-102-VERIFMY02',
+              manualCode: 'VERIF-MY02',
+              isVerified: false,
+            ),
+          );
+        }
+      }
+    }
+
+    // 4. Seed Sample Complaint with AI Auto-Triage
+    if (!complaintsBox.containsKey('seed_comp_1')) {
+      await complaintsBox.put('seed_comp_1', {
+        'id': 'seed_comp_1',
+        'orderId': 'seed_ord_3',
+        'orderNumber': 'RC-DEMO-103',
+        'orderTotal': 264000.0,
+        'userEmail': 'siti@user.com',
+        'userName': 'Siti Rahma',
+        'description': 'Jahitan di bagian kerah kemeja sedikit lepas dan ada noda kecil di lengan kanan.',
+        'photos': <String>[],
+        'aiTriage': {
+          'recommendation': 'Layak Disetujui',
+          'confidence': 88,
+          'summary': 'Foto menunjukkan ketidaksesuaian jahitan pada kerah dan noda kain yang sesuai dengan deskripsi keluhan pembeli.',
+        },
+        'status': 'pending',
+        'refundAmount': 264000.0 * 0.3,
+        'createdAt': DateTime.now().subtract(const Duration(hours: 5)).toIso8601String(),
+        'resolvedAt': null,
+      });
+    }
+
+    // 5. Seed Sample Product Reviews
+    if (!reviewsBox.containsKey('seed_rev_1')) {
+      await reviewsBox.put('seed_rev_1', {
+        'id': 'seed_rev_1',
+        'orderId': 'seed_ord_1',
+        'productId': 'prod_4',
+        'productName': 'Republik Casual Hoodie',
+        'userEmail': 'dean@user.com',
+        'userName': 'Dean Pratama',
+        'rating': 5,
+        'comment': 'Bahannya tebal dan adem, pas banget dipakai malam hari. Pengiriman juga cepat!',
+        'createdAt': DateTime.now().subtract(const Duration(hours: 18)).toIso8601String(),
+      });
+      await reviewsBox.put('seed_rev_2', {
+        'id': 'seed_rev_2',
+        'orderId': 'seed_ord_3',
+        'productId': 'prod_3',
+        'productName': 'Republik Casual Kemeja',
+        'userEmail': 'siti@user.com',
+        'userName': 'Siti Rahma',
+        'rating': 4,
+        'comment': 'Potongan slim fit-nya rapi, nyaman dipakai kerja atau kuliah.',
+        'createdAt': DateTime.now().subtract(const Duration(days: 2)).toIso8601String(),
+      });
     }
   }
 

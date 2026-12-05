@@ -87,6 +87,22 @@ class SupabaseService {
 
   // ==================== ORDERS ====================
 
+  /// Fetch all orders from Supabase
+  static Future<List<OrderModel>> getOrders() async {
+    try {
+      final response = await client
+          .from('orders')
+          .select()
+          .order('order_date', ascending: false);
+      return (response as List)
+          .map((e) => OrderModel.fromMap(Map<String, dynamic>.from(e as Map)))
+          .toList();
+    } catch (e) {
+      debugPrint('⚠️ Failed to fetch orders from Supabase: $e');
+      return [];
+    }
+  }
+
   /// Insert or update order in Supabase
   static Future<bool> upsertOrder(OrderModel order) async {
     try {
@@ -139,6 +155,23 @@ class SupabaseService {
         // Update local Hive with Supabase products
         for (final prod in remoteProducts) {
           await HiveDb.instance.productsBox.put(prod.id, prod);
+        }
+      }
+
+      // 3. Sync Orders (Two-way merge: push seeded/local orders to Supabase & pull remote orders)
+      final remoteOrders = await getOrders();
+      final remoteOrderIds = remoteOrders.map((o) => o.id).toSet();
+      final localOrders = HiveDb.instance.getOrders();
+
+      for (final ord in localOrders) {
+        if (!remoteOrderIds.contains(ord.id)) {
+          await upsertOrder(ord);
+        }
+      }
+
+      for (final rOrd in remoteOrders) {
+        if (!HiveDb.instance.ordersBox.containsKey(rOrd.id)) {
+          await HiveDb.instance.ordersBox.put(rOrd.id, rOrd);
         }
       }
 

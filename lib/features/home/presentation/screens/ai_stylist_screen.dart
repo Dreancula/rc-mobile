@@ -1,5 +1,7 @@
+import 'dart:convert';
 import 'package:flutter/material.dart';
 import '../../../../core/database/hive_db.dart';
+import '../../../../core/services/gemini_ai_service.dart';
 import '../../../../core/theme/app_colors.dart';
 import '../../../../core/theme/app_text_styles.dart';
 import '../../../../core/widgets/product_image.dart';
@@ -15,17 +17,29 @@ class AiStylistScreen extends StatefulWidget {
 
 class _AiStylistScreenState extends State<AiStylistScreen> {
   String? _selectedGender;
+  final _heightCtrl = TextEditingController();
   final _weightCtrl = TextEditingController();
+  final _budgetCtrl = TextEditingController();
+  final _occasionCtrl = TextEditingController();
+
   String? _selectedStyle;
+  String _selectedFit = 'Regular';
+
   List<ProductModel> _recommendations = [];
+  Map<String, String> _itemReasons = {};
   String _recommendedSize = '';
+  String _sizeReason = '';
+  String _stylingSummary = '';
+  bool _isAiPowered = true;
+  bool _isLoading = false;
   bool _showResults = false;
+  bool _showAdvancedOptions = false;
 
   static const _styleCategories = {
-    'Casual': ['T-Shirt', 'Hoodie', 'Celana', 'Jaket'],
+    'Casual': ['T-Shirt', 'Hoodie', 'Celana', 'Jaket', 'Topi'],
     'Formal': ['Kemeja', 'Celana'],
-    'Sporty': ['T-Shirt', 'Jaket', 'Hoodie'],
-    'Streetwear': ['T-Shirt', 'Jaket', 'Hoodie', 'Celana'],
+    'Sporty': ['T-Shirt', 'Jaket', 'Hoodie', 'Topi'],
+    'Streetwear': ['T-Shirt', 'Jaket', 'Hoodie', 'Celana', 'Topi'],
   };
 
   static const Map<String, IconData> _styleIcons = {
@@ -40,31 +54,184 @@ class _AiStylistScreenState extends State<AiStylistScreen> {
     'Wanita': Icons.woman_rounded,
   };
 
-  String _sizeForWeight(double weight) {
-    if (weight < 50) return 'S';
-    if (weight < 60) return 'M';
-    if (weight < 75) return 'L';
-    return 'XL';
+  static const List<String> _fitOptions = ['Slim Fit', 'Regular', 'Oversize'];
+
+  String _fallbackSizeForWeight(double weight, double? height) {
+    String base;
+    if (weight < 52) {
+      base = 'S';
+    } else if (weight < 63) {
+      base = 'M';
+    } else if (weight < 76) {
+      base = 'L';
+    } else {
+      base = 'XL';
+    }
+    if (height != null && height >= 178 && base == 'M') base = 'L';
+    if (_selectedFit == 'Oversize') {
+      if (base == 'S') return 'M';
+      if (base == 'M') return 'L';
+      if (base == 'L') return 'XL';
+    }
+    return base;
   }
 
-  void _recommend() {
-    final weight = double.tryParse(_weightCtrl.text);
+  Future<void> _recommend() async {
+    final weight = double.tryParse(_weightCtrl.text.trim());
+    final height = double.tryParse(_heightCtrl.text.trim());
+    final budget = double.tryParse(
+      _budgetCtrl.text.replaceAll(RegExp(r'[^0-9]'), ''),
+    );
+    final occasion = _occasionCtrl.text.trim();
+
     if (_selectedGender == null || weight == null || _selectedStyle == null) {
-      _showToast('Lengkapi semua data terlebih dahulu');
+      _showToast('Lengkapi jenis kelamin, berat badan, dan gaya');
       return;
     }
 
-    final categories = _styleCategories[_selectedStyle]!;
-    final allProducts = HiveDb.instance.getActiveProducts();
-    final matched = allProducts
-        .where((p) => categories.contains(p.category))
+    FocusScope.of(context).unfocus();
+    setState(() {
+      _isLoading = true;
+      _showResults = false;
+    });
+
+    final allProducts = HiveDb.instance
+        .getActiveProducts()
+        .where((p) => p.stock > 0)
         .toList();
 
-    setState(() {
-      _recommendedSize = _sizeForWeight(weight);
-      _recommendations = matched;
-      _showResults = true;
-    });
+    if (allProducts.isEmpty) {
+      if (!mounted) return;
+      setState(() {
+        _isLoading = false;
+        _recommendations = [];
+        _showResults = true;
+      });
+      return;
+    }
+
+    try {
+      final catalogJson = allProducts
+          .map(
+            (p) => {
+              'id': p.id,
+              'name': p.name,
+              'category': p.category,
+              'price': p.price.toInt(),
+              'sizes': p.availableSizes,
+              'stockPerSize': p.stockPerSize,
+              'description': p.description,
+            },
+          )
+          .toList();
+
+      final prompt = '''
+Kamu adalah fashion stylist profesional untuk toko streetwear & casual "Republik Casual".
+Tugasmu: pilihkan kombinasi outfit Mix & Match terbaik HANYA dari katalog produk yang tersedia di bawah ini.
+
+Profil Pembeli:
+- Jenis Kelamin: $_selectedGender
+- Tinggi Badan: ${height != null ? '${height.toInt()} cm' : 'Tidak disebutkan'}
+- Berat Badan: ${weight.toInt()} kg
+- Preferensi Fit: $_selectedFit
+- Gaya Utama: $_selectedStyle
+- Budget Maksimal: ${budget != null ? 'Rp ${budget.toInt()}' : 'Fleksibel'}
+- Acara / Kebutuhan: ${occasion.isNotEmpty ? occasion : 'Pemakaian harian / santai'}
+
+Katalog Produk Tersedia (Stok > 0):
+${jsonEncode(catalogJson)}
+
+Aturan Wajib:
+1. Pilih 2 hingga 4 produk yang saling melengkapi (misal atasan + bawahan + aksesoris) yang masih memiliki stok dan sesuai budget (jika budget disebutkan, usahakan total harga <= budget atau paling mendekati).
+2. Gunakan `productId` persis seperti di katalog. Jangan pernah mengarang produk yang tidak ada di katalog.
+3. Berikan `recommendedSize` ("S", "M", "L", atau "XL") berdasarkan tinggi, berat badan, dan preferensi fit ($_selectedFit).
+4. Jawab dalam bahasa Indonesia yang santai, ramah, dan meyakinkan.
+
+Format JSON Output:
+{
+  "recommendedSize": "L",
+  "sizeReason": "Penjelasan singkat kenapa ukuran ini pas untuk postur & preferensi fit pembeli.",
+  "stylingSummary": "Ringkasan gaya outfit hasil racikan AI untuk acara pembeli (2-3 kalimat).",
+  "outfitItems": [
+    {
+      "productId": "prod_1",
+      "reason": "Alasan singkat kenapa item ini cocok dipadukan."
+    }
+  ]
+}
+''';
+
+      final result = await GeminiAiService.generateJson(
+        prompt: prompt,
+        temperature: 0.4,
+      );
+
+      final recSize =
+          (result['recommendedSize']?.toString().trim().toUpperCase() ?? '');
+      final validSize = ['S', 'M', 'L', 'XL'].contains(recSize)
+          ? recSize
+          : _fallbackSizeForWeight(weight, height);
+
+      final rawItems = (result['outfitItems'] as List<dynamic>?) ?? [];
+      final matched = <ProductModel>[];
+      final reasons = <String, String>{};
+      final productMap = {for (final p in allProducts) p.id: p};
+
+      for (final item in rawItems) {
+        if (item is Map<String, dynamic>) {
+          final id = item['productId']?.toString();
+          final reason = item['reason']?.toString() ?? '';
+          if (id != null &&
+              productMap.containsKey(id) &&
+              !matched.any((p) => p.id == id)) {
+            matched.add(productMap[id]!);
+            if (reason.isNotEmpty) reasons[id] = reason;
+          }
+        }
+      }
+
+      if (matched.isEmpty) {
+        throw Exception('AI tidak menemukan kombinasi produk yang cocok');
+      }
+
+      if (!mounted) return;
+      setState(() {
+        _recommendedSize = validSize;
+        _sizeReason = result['sizeReason']?.toString() ??
+            'Ukuran disesuaikan dengan berat & tinggi badan kamu.';
+        _stylingSummary = result['stylingSummary']?.toString() ??
+            'Kombinasi outfit pilihan AI untuk gaya $_selectedStyle.';
+        _recommendations = matched;
+        _itemReasons = reasons;
+        _isAiPowered = true;
+        _isLoading = false;
+        _showResults = true;
+      });
+    } catch (_) {
+      // Fallback ke rekomendasi lokal jika offline / API error
+      final categories = _styleCategories[_selectedStyle] ?? [];
+      var matched = allProducts
+          .where((p) => categories.contains(p.category))
+          .toList();
+      if (budget != null && budget > 0) {
+        matched = matched.where((p) => p.price <= budget).toList();
+      }
+      final fallbackSize = _fallbackSizeForWeight(weight, height);
+
+      if (!mounted) return;
+      setState(() {
+        _recommendedSize = fallbackSize;
+        _sizeReason =
+            'Estimasi ukuran berdasarkan berat ${weight.toInt()} kg & fit $_selectedFit.';
+        _stylingSummary =
+            'Rekomendasi produk $_selectedStyle pilihan toko (mode offline).';
+        _recommendations = matched.take(4).toList();
+        _itemReasons = {};
+        _isAiPowered = false;
+        _isLoading = false;
+        _showResults = true;
+      });
+    }
   }
 
   void _showToast(String message, {bool isError = false}) {
@@ -121,7 +288,10 @@ class _AiStylistScreenState extends State<AiStylistScreen> {
 
   @override
   void dispose() {
+    _heightCtrl.dispose();
     _weightCtrl.dispose();
+    _budgetCtrl.dispose();
+    _occasionCtrl.dispose();
     super.dispose();
   }
 
@@ -135,14 +305,18 @@ class _AiStylistScreenState extends State<AiStylistScreen> {
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
-            _buildHeader(),
-            const SizedBox(height: 20),
             _buildGenderSection(),
-            const SizedBox(height: 20),
+            const SizedBox(height: 16),
             _buildWeightSection(),
-            const SizedBox(height: 20),
+            const SizedBox(height: 16),
             _buildStyleSection(),
-            const SizedBox(height: 24),
+            const SizedBox(height: 14),
+            _buildAdvancedToggle(),
+            if (_showAdvancedOptions) ...[
+              const SizedBox(height: 14),
+              _buildAdvancedSection(),
+            ],
+            const SizedBox(height: 20),
             _buildRecommendButton(),
             if (_showResults) ...[
               const SizedBox(height: 24),
@@ -151,6 +325,8 @@ class _AiStylistScreenState extends State<AiStylistScreen> {
               if (_recommendations.isEmpty)
                 _buildEmptyState()
               else ...[
+                _buildAiSummaryCard(),
+                const SizedBox(height: 12),
                 ..._recommendations.map(
                   (product) => _buildProductCard(product),
                 ),
@@ -167,9 +343,6 @@ class _AiStylistScreenState extends State<AiStylistScreen> {
     );
   }
 
-  // ============================================================
-  // APP BAR (HEADER STYLE KAYAK KATEGORI)
-  // ============================================================
   PreferredSizeWidget _buildAppBar() {
     return AppBar(
       backgroundColor: AppColors.pureWhite,
@@ -185,10 +358,10 @@ class _AiStylistScreenState extends State<AiStylistScreen> {
             ),
           ),
           const SizedBox(width: 10),
-            const Text(
-              'AI Stylist',
-              style: AppTextStyles.heading3,
-            ),
+          const Text(
+            'AI Stylist',
+            style: AppTextStyles.heading3,
+          ),
           const Spacer(),
           Container(
             padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
@@ -199,14 +372,18 @@ class _AiStylistScreenState extends State<AiStylistScreen> {
             child: Row(
               mainAxisSize: MainAxisSize.min,
               children: [
-                const Icon(Icons.auto_awesome, color: AppColors.pureWhite, size: 12),
+                const Icon(
+                  Icons.auto_awesome,
+                  color: AppColors.pureWhite,
+                  size: 12,
+                ),
                 const SizedBox(width: 4),
-                  Text(
-                    'AI',
-                    style: AppTextStyles.labelSmall.copyWith(
-                      color: AppColors.pureWhite,
-                    ),
+                Text(
+                  'Gemini AI',
+                  style: AppTextStyles.labelSmall.copyWith(
+                    color: AppColors.pureWhite,
                   ),
+                ),
               ],
             ),
           ),
@@ -216,16 +393,6 @@ class _AiStylistScreenState extends State<AiStylistScreen> {
     );
   }
 
-  // ============================================================
-  // HEADER (GAUSA PAKE LAGI)
-  // ============================================================
-  Widget _buildHeader() {
-    return const SizedBox.shrink();
-  }
-
-  // ============================================================
-  // GENDER SECTION (TANPA GARIS)
-  // ============================================================
   Widget _buildGenderSection() {
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
@@ -283,9 +450,9 @@ class _AiStylistScreenState extends State<AiStylistScreen> {
               const SizedBox(width: 8),
               Text(
                 label,
-              style: AppTextStyles.labelMedium.copyWith(
-                color: selected ? AppColors.pureWhite : AppColors.darkGrey,
-              ),
+                style: AppTextStyles.labelMedium.copyWith(
+                  color: selected ? AppColors.pureWhite : AppColors.darkGrey,
+                ),
               ),
             ],
           ),
@@ -294,9 +461,6 @@ class _AiStylistScreenState extends State<AiStylistScreen> {
     );
   }
 
-  // ============================================================
-  // WEIGHT SECTION (TANPA GARIS)
-  // ============================================================
   Widget _buildWeightSection() {
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
@@ -308,39 +472,212 @@ class _AiStylistScreenState extends State<AiStylistScreen> {
           ),
         ),
         const SizedBox(height: 8),
-        Container(
-          decoration: BoxDecoration(
-            color: AppColors.pureWhite,
-            borderRadius: BorderRadius.circular(10),
-            border: Border.all(color: AppColors.borderGrey),
-          ),
-          child: TextField(
-            controller: _weightCtrl,
-            keyboardType: TextInputType.number,
-            style: AppTextStyles.priceTextSmall,
-            decoration: InputDecoration(
-              hintText: 'Masukkan berat badan',
-              hintStyle: AppTextStyles.caption.copyWith(fontSize: 14),
-              prefixIcon: const Icon(
-                Icons.fitness_center_rounded,
-                size: 18,
-                color: AppColors.softGrey,
-              ),
-              border: InputBorder.none,
-              contentPadding: const EdgeInsets.symmetric(
-                horizontal: 14,
-                vertical: 12,
-              ),
-            ),
-          ),
+        _inputBox(
+          controller: _weightCtrl,
+          hint: 'Masukkan berat badan (misal: 65)',
+          icon: Icons.fitness_center_rounded,
+          keyboardType: TextInputType.number,
+          onChanged: (_) => setState(() {}),
         ),
       ],
     );
   }
 
-  // ============================================================
-  // STYLE SECTION (TANPA GARIS)
-  // ============================================================
+  Widget _buildAdvancedToggle() {
+    return GestureDetector(
+      onTap: () => setState(() => _showAdvancedOptions = !_showAdvancedOptions),
+      child: Row(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          Icon(
+            _showAdvancedOptions
+                ? Icons.keyboard_arrow_up_rounded
+                : Icons.tune_rounded,
+            size: 16,
+            color: AppColors.softGrey,
+          ),
+          const SizedBox(width: 6),
+          Text(
+            _showAdvancedOptions
+                ? 'Sembunyikan opsi tambahan'
+                : 'Opsi tambahan (Tinggi, Fit, Budget, Acara)',
+            style: AppTextStyles.caption.copyWith(
+              color: AppColors.darkGrey,
+              fontWeight: FontWeight.w600,
+              decoration: TextDecoration.underline,
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+
+  Widget _buildAdvancedSection() {
+    return Container(
+      padding: const EdgeInsets.all(12),
+      decoration: BoxDecoration(
+        color: AppColors.pureWhite,
+        borderRadius: BorderRadius.circular(12),
+        border: Border.all(color: AppColors.borderGrey),
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Row(
+            children: [
+              Expanded(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text(
+                      'Tinggi (cm)',
+                      style: AppTextStyles.caption.copyWith(
+                        color: AppColors.pitchBlack,
+                        fontWeight: FontWeight.w600,
+                      ),
+                    ),
+                    const SizedBox(height: 6),
+                    _inputBox(
+                      controller: _heightCtrl,
+                      hint: '172',
+                      icon: Icons.height_rounded,
+                      keyboardType: TextInputType.number,
+                    ),
+                  ],
+                ),
+              ),
+              const SizedBox(width: 10),
+              Expanded(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text(
+                      'Budget Maks (Rp)',
+                      style: AppTextStyles.caption.copyWith(
+                        color: AppColors.pitchBlack,
+                        fontWeight: FontWeight.w600,
+                      ),
+                    ),
+                    const SizedBox(height: 6),
+                    _inputBox(
+                      controller: _budgetCtrl,
+                      hint: '350000',
+                      icon: Icons.payments_outlined,
+                      keyboardType: TextInputType.number,
+                    ),
+                  ],
+                ),
+              ),
+            ],
+          ),
+          const SizedBox(height: 12),
+          _buildFitSection(),
+          const SizedBox(height: 12),
+          Text(
+            'Acara / Kebutuhan',
+            style: AppTextStyles.caption.copyWith(
+              color: AppColors.pitchBlack,
+              fontWeight: FontWeight.w600,
+            ),
+          ),
+          const SizedBox(height: 6),
+          _inputBox(
+            controller: _occasionCtrl,
+            hint: 'Misal: Nongkrong malam di kafe',
+            icon: Icons.edit_note_rounded,
+          ),
+        ],
+      ),
+    );
+  }
+
+  Widget _inputBox({
+    required TextEditingController controller,
+    required String hint,
+    required IconData icon,
+    TextInputType keyboardType = TextInputType.text,
+    int maxLines = 1,
+    ValueChanged<String>? onChanged,
+  }) {
+    return Container(
+      decoration: BoxDecoration(
+        color: AppColors.pureWhite,
+        borderRadius: BorderRadius.circular(10),
+        border: Border.all(color: AppColors.borderGrey),
+      ),
+      child: TextField(
+        controller: controller,
+        keyboardType: keyboardType,
+        maxLines: maxLines,
+        onChanged: onChanged,
+        style: AppTextStyles.priceTextSmall,
+        decoration: InputDecoration(
+          hintText: hint,
+          hintStyle: AppTextStyles.caption.copyWith(fontSize: 13),
+          prefixIcon: Icon(
+            icon,
+            size: 18,
+            color: AppColors.softGrey,
+          ),
+          border: InputBorder.none,
+          contentPadding: const EdgeInsets.symmetric(
+            horizontal: 14,
+            vertical: 12,
+          ),
+        ),
+      ),
+    );
+  }
+
+  Widget _buildFitSection() {
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        Text(
+          'Preferensi Fit',
+          style: AppTextStyles.labelMedium.copyWith(
+            color: AppColors.pitchBlack,
+          ),
+        ),
+        const SizedBox(height: 8),
+        Row(
+          children: _fitOptions.map((fit) {
+            final selected = _selectedFit == fit;
+            return Expanded(
+              child: GestureDetector(
+                onTap: () => setState(() => _selectedFit = fit),
+                child: Container(
+                  margin: EdgeInsets.only(
+                    right: fit != _fitOptions.last ? 8 : 0,
+                  ),
+                  padding: const EdgeInsets.symmetric(vertical: 10),
+                  decoration: BoxDecoration(
+                    color: selected ? AppColors.pitchBlack : AppColors.pureWhite,
+                    borderRadius: BorderRadius.circular(10),
+                    border: Border.all(
+                      color:
+                          selected ? AppColors.pitchBlack : AppColors.borderGrey,
+                      width: selected ? 2 : 1,
+                    ),
+                  ),
+                  alignment: Alignment.center,
+                  child: Text(
+                    fit,
+                    style: AppTextStyles.caption.copyWith(
+                      fontWeight: FontWeight.w600,
+                      color:
+                          selected ? AppColors.pureWhite : AppColors.darkGrey,
+                    ),
+                  ),
+                ),
+              ),
+            );
+          }).toList(),
+        ),
+      ],
+    );
+  }
+
   Widget _buildStyleSection() {
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
@@ -414,14 +751,12 @@ class _AiStylistScreenState extends State<AiStylistScreen> {
     );
   }
 
-  // ============================================================
-  // RECOMMEND BUTTON
-  // ============================================================
   Widget _buildRecommendButton() {
     final isReady =
         _selectedGender != null &&
-        _weightCtrl.text.isNotEmpty &&
-        _selectedStyle != null;
+        _weightCtrl.text.trim().isNotEmpty &&
+        _selectedStyle != null &&
+        !_isLoading;
 
     return SizedBox(
       width: double.infinity,
@@ -438,24 +773,52 @@ class _AiStylistScreenState extends State<AiStylistScreen> {
           ),
           elevation: 0,
         ),
-        child: Row(
-          mainAxisAlignment: MainAxisAlignment.center,
-          children: [
-            const Icon(Icons.auto_awesome, size: 18),
-            const SizedBox(width: 8),
-            Text(
-              isReady ? 'Rekomendasikan' : 'Lengkapi Data',
-              style: AppTextStyles.priceTextSmall,
-            ),
-          ],
-        ),
+        child: _isLoading
+            ? const Row(
+                mainAxisAlignment: MainAxisAlignment.center,
+                children: [
+                  SizedBox(
+                    width: 18,
+                    height: 18,
+                    child: CircularProgressIndicator(
+                      strokeWidth: 2,
+                      color: AppColors.pitchBlack,
+                    ),
+                  ),
+                  SizedBox(width: 10),
+                  Text(
+                    'AI sedang meracik outfit...',
+                    style: TextStyle(
+                      fontSize: 14,
+                      fontWeight: FontWeight.w600,
+                      color: AppColors.pitchBlack,
+                    ),
+                  ),
+                ],
+              )
+            : Row(
+                mainAxisAlignment: MainAxisAlignment.center,
+                children: [
+                  Icon(
+                    Icons.auto_awesome,
+                    size: 18,
+                    color: isReady ? AppColors.pureWhite : AppColors.softGrey,
+                  ),
+                  const SizedBox(width: 8),
+                  Text(
+                    isReady ? 'Racik Outfit dengan AI' : 'Lengkapi Data',
+                    style: TextStyle(
+                      fontSize: 14,
+                      fontWeight: FontWeight.w600,
+                      color: isReady ? AppColors.pureWhite : AppColors.softGrey,
+                    ),
+                  ),
+                ],
+              ),
       ),
     );
   }
 
-  // ============================================================
-  // RESULTS HEADER
-  // ============================================================
   Widget _buildResultsHeader() {
     return Container(
       padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
@@ -488,16 +851,19 @@ class _AiStylistScreenState extends State<AiStylistScreen> {
           ),
           const Spacer(),
           Container(
-            padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
+            padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
             decoration: BoxDecoration(
-              color: AppColors.lightGrey,
-              borderRadius: BorderRadius.circular(4),
+              color: _isAiPowered
+                  ? AppColors.pitchBlack.withValues(alpha: 0.08)
+                  : AppColors.lightGrey,
+              borderRadius: BorderRadius.circular(6),
             ),
             child: Text(
-              _selectedStyle ?? '',
+              _isAiPowered ? 'AI Mix & Match' : 'Offline Mode',
               style: AppTextStyles.labelSmall.copyWith(
-                fontSize: 9,
-                color: AppColors.darkGrey,
+                fontSize: 10,
+                fontWeight: FontWeight.w600,
+                color: AppColors.pitchBlack,
               ),
             ),
           ),
@@ -506,9 +872,79 @@ class _AiStylistScreenState extends State<AiStylistScreen> {
     );
   }
 
-  // ============================================================
-  // EMPTY STATE
-  // ============================================================
+  Widget _buildAiSummaryCard() {
+    return Container(
+      width: double.infinity,
+      padding: const EdgeInsets.all(14),
+      decoration: BoxDecoration(
+        color: AppColors.pureWhite,
+        borderRadius: BorderRadius.circular(12),
+        border: Border.all(color: AppColors.pitchBlack.withValues(alpha: 0.18)),
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          const Row(
+            children: [
+              Icon(Icons.auto_awesome, size: 16, color: AppColors.pitchBlack),
+              SizedBox(width: 6),
+              Text(
+                'Saran Personal AI Stylist',
+                style: TextStyle(
+                  fontSize: 13,
+                  fontWeight: FontWeight.w700,
+                  color: AppColors.pitchBlack,
+                ),
+              ),
+            ],
+          ),
+          if (_stylingSummary.isNotEmpty) ...[
+            const SizedBox(height: 8),
+            Text(
+              _stylingSummary,
+              style: const TextStyle(
+                fontSize: 12.5,
+                color: AppColors.darkGrey,
+                height: 1.45,
+              ),
+            ),
+          ],
+          if (_sizeReason.isNotEmpty) ...[
+            const SizedBox(height: 8),
+            Container(
+              padding: const EdgeInsets.all(10),
+              decoration: BoxDecoration(
+                color: AppColors.offWhite,
+                borderRadius: BorderRadius.circular(8),
+              ),
+              child: Row(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  const Icon(
+                    Icons.straighten_rounded,
+                    size: 15,
+                    color: AppColors.pitchBlack,
+                  ),
+                  const SizedBox(width: 6),
+                  Expanded(
+                    child: Text(
+                      _sizeReason,
+                      style: const TextStyle(
+                        fontSize: 11.5,
+                        color: AppColors.darkGrey,
+                        height: 1.35,
+                      ),
+                    ),
+                  ),
+                ],
+              ),
+            ),
+          ],
+        ],
+      ),
+    );
+  }
+
   Widget _buildEmptyState() {
     return Container(
       padding: const EdgeInsets.symmetric(vertical: 32),
@@ -518,14 +954,14 @@ class _AiStylistScreenState extends State<AiStylistScreen> {
             Icon(Icons.search_off_rounded, size: 48, color: AppColors.softGrey),
             const SizedBox(height: 12),
             Text(
-              'Tidak ada rekomendasi untuk gaya ini',
+              'Tidak ada rekomendasi untuk kriteria ini',
               style: AppTextStyles.priceTextSmall.copyWith(
                 color: AppColors.softGrey,
               ),
             ),
             const SizedBox(height: 4),
             Text(
-              'Coba pilih gaya lain',
+              'Coba ubah gaya atau naikkan budget maksimal',
               style: AppTextStyles.caption,
             ),
           ],
@@ -534,13 +970,11 @@ class _AiStylistScreenState extends State<AiStylistScreen> {
     );
   }
 
-  // ============================================================
-  // PRODUCT CARD
-  // ============================================================
   Widget _buildProductCard(ProductModel product) {
     final size = product.availableSizes.contains(_recommendedSize)
         ? _recommendedSize
         : product.availableSizes.first;
+    final reason = _itemReasons[product.id];
 
     return Container(
       margin: const EdgeInsets.only(bottom: 10),
@@ -558,113 +992,138 @@ class _AiStylistScreenState extends State<AiStylistScreen> {
       ),
       child: Padding(
         padding: const EdgeInsets.all(10),
-        child: Row(
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
           children: [
-            ClipRRect(
-              borderRadius: BorderRadius.circular(8),
-              child: ProductImage(
-                imageUrl: product.imageUrl,
-                width: 72,
-                height: 72,
-                borderRadius: 8,
-              ),
-            ),
-            const SizedBox(width: 12),
-            Expanded(
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  Text(
-                    product.name,
-                    style: AppTextStyles.labelMedium.copyWith(
-                      color: AppColors.pitchBlack,
-                    ),
-                    maxLines: 2,
-                    overflow: TextOverflow.ellipsis,
+            Row(
+              children: [
+                ClipRRect(
+                  borderRadius: BorderRadius.circular(8),
+                  child: ProductImage(
+                    imageUrl: product.imageUrl,
+                    width: 72,
+                    height: 72,
+                    borderRadius: 8,
                   ),
-                  const SizedBox(height: 4),
-                  Text(
-                    _formatPrice(product.price),
-                    style: AppTextStyles.priceTextSmall,
-                  ),
-                  const SizedBox(height: 4),
-                  Row(
+                ),
+                const SizedBox(width: 12),
+                Expanded(
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
                     children: [
-                      Container(
-                        padding: const EdgeInsets.symmetric(
-                          horizontal: 6,
-                          vertical: 2,
-                        ),
-                        decoration: BoxDecoration(
+                      Text(
+                        product.name,
+                        style: AppTextStyles.labelMedium.copyWith(
                           color: AppColors.pitchBlack,
-                          borderRadius: BorderRadius.circular(4),
                         ),
-                        child: Text(
-                          size,
-                          style: AppTextStyles.labelSmall.copyWith(
-                            fontSize: 9,
-                            color: AppColors.pureWhite,
-                          ),
-                        ),
+                        maxLines: 2,
+                        overflow: TextOverflow.ellipsis,
                       ),
-                      const SizedBox(width: 6),
-                      if (product.stock <= 0)
-                        Text(
-                          'HABIS',
-                          style: AppTextStyles.labelSmall.copyWith(
-                            fontSize: 10,
-                            fontWeight: FontWeight.w600,
-                            color: AppColors.error,
+                      const SizedBox(height: 4),
+                      Text(
+                        _formatPrice(product.price),
+                        style: AppTextStyles.priceTextSmall,
+                      ),
+                      const SizedBox(height: 4),
+                      Row(
+                        children: [
+                          Container(
+                            padding: const EdgeInsets.symmetric(
+                              horizontal: 6,
+                              vertical: 2,
+                            ),
+                            decoration: BoxDecoration(
+                              color: AppColors.pitchBlack,
+                              borderRadius: BorderRadius.circular(4),
+                            ),
+                            child: Text(
+                              size,
+                              style: AppTextStyles.labelSmall.copyWith(
+                                fontSize: 9,
+                                color: AppColors.pureWhite,
+                              ),
+                            ),
                           ),
-                        )
-                      else
-                        Text(
-                          'Stok: ${product.stock}',
-                          style: AppTextStyles.caption,
-                        ),
+                          const SizedBox(width: 6),
+                          if (product.stock <= 0)
+                            Text(
+                              'HABIS',
+                              style: AppTextStyles.labelSmall.copyWith(
+                                fontSize: 10,
+                                fontWeight: FontWeight.w600,
+                                color: AppColors.error,
+                              ),
+                            )
+                          else
+                            Text(
+                              'Stok: ${product.stock}',
+                              style: AppTextStyles.caption,
+                            ),
+                        ],
+                      ),
                     ],
                   ),
-                ],
-              ),
+                ),
+                GestureDetector(
+                  onTap: product.stock > 0 ? () => _addToCart(product) : null,
+                  child: Container(
+                    width: 36,
+                    height: 36,
+                    decoration: BoxDecoration(
+                      color: product.stock > 0
+                          ? AppColors.pitchBlack
+                          : AppColors.lightGrey,
+                      borderRadius: BorderRadius.circular(8),
+                      boxShadow: product.stock > 0
+                          ? [
+                              BoxShadow(
+                                color:
+                                    AppColors.pitchBlack.withValues(alpha: 0.1),
+                                blurRadius: 6,
+                                offset: const Offset(0, 2),
+                              ),
+                            ]
+                          : null,
+                    ),
+                    child: Icon(
+                      Icons.add_shopping_cart_rounded,
+                      color: product.stock > 0
+                          ? AppColors.pureWhite
+                          : AppColors.softGrey,
+                      size: 18,
+                    ),
+                  ),
+                ),
+              ],
             ),
-            GestureDetector(
-              onTap: product.stock > 0 ? () => _addToCart(product) : null,
-              child: Container(
-                width: 36,
-                height: 36,
+            if (reason != null && reason.isNotEmpty) ...[
+              const SizedBox(height: 8),
+              Container(
+                width: double.infinity,
+                padding: const EdgeInsets.symmetric(
+                  horizontal: 10,
+                  vertical: 6,
+                ),
                 decoration: BoxDecoration(
-                  color: product.stock > 0
-                      ? AppColors.pitchBlack
-                      : AppColors.lightGrey,
-                  borderRadius: BorderRadius.circular(8),
-                  boxShadow: product.stock > 0
-                      ? [
-                          BoxShadow(
-                            color: AppColors.pitchBlack.withValues(alpha: 0.1),
-                            blurRadius: 6,
-                            offset: const Offset(0, 2),
-                          ),
-                        ]
-                      : null,
+                  color: AppColors.offWhite,
+                  borderRadius: BorderRadius.circular(6),
                 ),
-                child: Icon(
-                  Icons.add_shopping_cart_rounded,
-                  color: product.stock > 0
-                      ? AppColors.pureWhite
-                      : AppColors.softGrey,
-                  size: 18,
+                child: Text(
+                  '💡 $reason',
+                  style: const TextStyle(
+                    fontSize: 11.5,
+                    color: AppColors.darkGrey,
+                    height: 1.35,
+                  ),
                 ),
               ),
-            ),
+            ],
           ],
         ),
       ),
     );
   }
 
-  // ============================================================
-  // TOTAL PRICE
-  // ============================================================
   Widget _buildTotalPrice() {
     return Container(
       padding: const EdgeInsets.all(12),
@@ -690,9 +1149,6 @@ class _AiStylistScreenState extends State<AiStylistScreen> {
     );
   }
 
-  // ============================================================
-  // ADD ALL BUTTON
-  // ============================================================
   Widget _buildAddAllButton() {
     return SizedBox(
       width: double.infinity,
@@ -707,12 +1163,12 @@ class _AiStylistScreenState extends State<AiStylistScreen> {
           ),
           elevation: 0,
         ),
-        child: Row(
+        child: const Row(
           mainAxisAlignment: MainAxisAlignment.center,
           children: [
-            const Icon(Icons.shopping_bag_outlined, size: 18),
-            const SizedBox(width: 8),
-            const Text(
+            Icon(Icons.shopping_bag_outlined, size: 18),
+            SizedBox(width: 8),
+            Text(
               'Masukkan Semua ke Keranjang',
               style: AppTextStyles.labelMedium,
             ),

@@ -1,7 +1,10 @@
+import 'dart:convert';
 import 'package:flutter/material.dart';
 import 'package:fl_chart/fl_chart.dart';
 import 'package:rc_mobile_v2/core/database/hive_db.dart';
+import 'package:rc_mobile_v2/core/services/gemini_ai_service.dart';
 import 'package:rc_mobile_v2/core/theme/app_colors.dart';
+import 'package:url_launcher/url_launcher.dart';
 import 'package:rc_mobile_v2/features/admin/data/services/report_service.dart';
 import 'package:rc_mobile_v2/features/admin/data/services/pdf_generator.dart';
 import 'package:rc_mobile_v2/features/admin/data/services/google_sheets_service.dart';
@@ -142,17 +145,34 @@ class _AdminReportScreenState extends State<AdminReportScreen>
     }
   }
 
+  void _openAiAnalystSheet() {
+    showModalBottomSheet(
+      context: context,
+      isScrollControlled: true,
+      backgroundColor: Colors.transparent,
+      builder: (ctx) => _AiReportAnalystSheet(
+        dateLabel: _dateLabel,
+        financialReport: _financialReport,
+        transactionReport: _transactionReport,
+        productReport: _productReport,
+      ),
+    );
+  }
+
   void _openGoogleSheetsDialog() {
     final savedUrl = GoogleSheetsService.getSavedWebhookUrl();
+    final savedSheetUrl = GoogleSheetsService.getSavedSheetUrl();
     final urlCtrl = TextEditingController(text: savedUrl);
+    final sheetUrlCtrl = TextEditingController(text: savedSheetUrl);
     final ordersToPush = _transactionReport?.orders ?? [];
+    bool isSyncing = false;
+    String? errorMsg;
 
     showDialog(
       context: context,
+      barrierDismissible: false,
       builder: (ctx) => StatefulBuilder(
         builder: (context, setDlgState) {
-          bool isSyncing = false;
-          String? errorMsg;
 
           return AlertDialog(
             shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(16)),
@@ -238,6 +258,87 @@ class _AdminReportScreenState extends State<AdminReportScreen>
                       ),
                     ),
                   ),
+                  const SizedBox(height: 12),
+                  const Text(
+                    'Link Google Sheets (untuk dibuka otomatis):',
+                    style: TextStyle(fontSize: 12, fontWeight: FontWeight.w700, color: AppColors.pitchBlack),
+                  ),
+                  const SizedBox(height: 6),
+                  TextField(
+                    controller: sheetUrlCtrl,
+                    style: const TextStyle(fontSize: 13),
+                    decoration: InputDecoration(
+                      hintText: 'https://docs.google.com/spreadsheets/d/...',
+                      hintStyle: const TextStyle(fontSize: 12, color: AppColors.softGrey),
+                      contentPadding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
+                      border: OutlineInputBorder(
+                        borderRadius: BorderRadius.circular(10),
+                        borderSide: const BorderSide(color: AppColors.borderGrey),
+                      ),
+                      focusedBorder: OutlineInputBorder(
+                        borderRadius: BorderRadius.circular(10),
+                        borderSide: const BorderSide(color: Color(0xFF0F9D58), width: 1.5),
+                      ),
+                    ),
+                  ),
+                  if (isSyncing) ...[
+                    const SizedBox(height: 14),
+                    Container(
+                      padding: const EdgeInsets.all(14),
+                      decoration: BoxDecoration(
+                        color: const Color(0xFF0F9D58).withValues(alpha: 0.08),
+                        borderRadius: BorderRadius.circular(12),
+                        border: Border.all(
+                          color: const Color(0xFF0F9D58).withValues(alpha: 0.3),
+                        ),
+                      ),
+                      child: const Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          Row(
+                            children: [
+                              SizedBox(
+                                width: 18,
+                                height: 18,
+                                child: CircularProgressIndicator(
+                                  strokeWidth: 2.2,
+                                  color: Color(0xFF0F9D58),
+                                ),
+                              ),
+                              SizedBox(width: 10),
+                              Expanded(
+                                child: Text(
+                                  'Sedang mendorong data ke Google Sheets...',
+                                  style: TextStyle(
+                                    fontSize: 12.5,
+                                    fontWeight: FontWeight.w700,
+                                    color: Color(0xFF0F9D58),
+                                  ),
+                                ),
+                              ),
+                            ],
+                          ),
+                          SizedBox(height: 10),
+                          ClipRRect(
+                            borderRadius: BorderRadius.all(Radius.circular(6)),
+                            child: LinearProgressIndicator(
+                              minHeight: 5,
+                              backgroundColor: Color(0xFFD1FAE5),
+                              color: Color(0xFF0F9D58),
+                            ),
+                          ),
+                          SizedBox(height: 8),
+                          Text(
+                            'Menyusun Ringkasan Eksekutif, Rincian Transaksi & Garansi QR...',
+                            style: TextStyle(
+                              fontSize: 11,
+                              color: AppColors.softGrey,
+                            ),
+                          ),
+                        ],
+                      ),
+                    ),
+                  ],
                   if (errorMsg != null) ...[
                     const SizedBox(height: 8),
                     Text(
@@ -269,6 +370,10 @@ class _AdminReportScreenState extends State<AdminReportScreen>
                         });
 
                         await GoogleSheetsService.saveWebhookUrl(webhook);
+                        final manualSheetUrl = sheetUrlCtrl.text.trim();
+                        if (manualSheetUrl.isNotEmpty) {
+                          await GoogleSheetsService.saveSheetUrl(manualSheetUrl);
+                        }
                         final result = await GoogleSheetsService.pushOrdersToSheets(
                           orders: ordersToPush,
                           webhookUrl: webhook,
@@ -278,6 +383,8 @@ class _AdminReportScreenState extends State<AdminReportScreen>
                         setDlgState(() => isSyncing = false);
 
                         if (result['success'] == true) {
+                          final targetSheetUrl =
+                              (result['sheetUrl'] as String?)?.trim() ?? '';
                           Navigator.pop(ctx);
                           ScaffoldMessenger.of(context).showSnackBar(
                             SnackBar(
@@ -290,8 +397,26 @@ class _AdminReportScreenState extends State<AdminReportScreen>
                               ),
                               backgroundColor: const Color(0xFF0F9D58),
                               behavior: SnackBarBehavior.floating,
+                              action: targetSheetUrl.isNotEmpty
+                                  ? SnackBarAction(
+                                      label: 'Buka Sheets',
+                                      textColor: Colors.white,
+                                      onPressed: () {
+                                        launchUrl(
+                                          Uri.parse(targetSheetUrl),
+                                          mode: LaunchMode.externalApplication,
+                                        );
+                                      },
+                                    )
+                                  : null,
                             ),
                           );
+                          if (targetSheetUrl.isNotEmpty) {
+                            await launchUrl(
+                              Uri.parse(targetSheetUrl),
+                              mode: LaunchMode.externalApplication,
+                            );
+                          }
                         } else {
                           setDlgState(() => errorMsg = result['message'] as String? ?? 'Gagal');
                         }
@@ -365,11 +490,15 @@ class _AdminReportScreenState extends State<AdminReportScreen>
                 ),
               ),
               const Spacer(),
+              _AiAnalystButton(
+                onTap: _openAiAnalystSheet,
+              ),
+              const SizedBox(width: 6),
               _GoogleSheetsButton(
                 loading: _loading,
                 onTap: _loading ? null : _openGoogleSheetsDialog,
               ),
-              const SizedBox(width: 8),
+              const SizedBox(width: 6),
               _PdfButton(
                 loading: _loading,
                 onTap: _loading ? null : _exportPdf,
@@ -1940,6 +2069,51 @@ class _StatusDropdown extends StatelessWidget {
   }
 }
 
+class _AiAnalystButton extends StatelessWidget {
+  final VoidCallback? onTap;
+
+  const _AiAnalystButton({required this.onTap});
+
+  @override
+  Widget build(BuildContext context) {
+    return Tooltip(
+      message: 'Analisa Bisnis dengan AI',
+      child: GestureDetector(
+        onTap: onTap,
+        child: Container(
+          padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 7),
+          decoration: BoxDecoration(
+            color: const Color(0xFF2563EB).withValues(alpha: 0.12),
+            borderRadius: BorderRadius.circular(10),
+            border: Border.all(
+              color: const Color(0xFF2563EB).withValues(alpha: 0.3),
+            ),
+          ),
+          child: const Row(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              Icon(
+                Icons.auto_awesome,
+                size: 15,
+                color: Color(0xFF2563EB),
+              ),
+              SizedBox(width: 4),
+              Text(
+                'AI',
+                style: TextStyle(
+                  fontSize: 12,
+                  fontWeight: FontWeight.w700,
+                  color: Color(0xFF2563EB),
+                ),
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+}
+
 class _GoogleSheetsButton extends StatelessWidget {
   final bool loading;
   final VoidCallback? onTap;
@@ -2291,6 +2465,426 @@ class _LegendItem extends StatelessWidget {
           style: const TextStyle(fontSize: 10, color: AppColors.softGrey),
         ),
       ],
+    );
+  }
+}
+
+// ===================== AI BUSINESS ANALYST SHEET =====================
+
+class _AiReportAnalystSheet extends StatefulWidget {
+  final String dateLabel;
+  final FinancialReport? financialReport;
+  final TransactionReport? transactionReport;
+  final ProductReport? productReport;
+
+  const _AiReportAnalystSheet({
+    required this.dateLabel,
+    required this.financialReport,
+    required this.transactionReport,
+    required this.productReport,
+  });
+
+  @override
+  State<_AiReportAnalystSheet> createState() => _AiReportAnalystSheetState();
+}
+
+class _AiReportAnalystSheetState extends State<_AiReportAnalystSheet> {
+  bool _isLoading = true;
+  String? _error;
+  Map<String, dynamic>? _analysis;
+
+  @override
+  void initState() {
+    super.initState();
+    _runAnalysis();
+  }
+
+  Future<void> _runAnalysis() async {
+    setState(() {
+      _isLoading = true;
+      _error = null;
+    });
+
+    try {
+      final fin = widget.financialReport;
+      final trx = widget.transactionReport;
+      final prod = widget.productReport;
+
+      final orders = trx?.orders ?? [];
+      final verifiedCount = orders.where((o) => o.isVerified).length;
+      final returnCount = orders.where((o) => o.returnStatus != 'none').length;
+
+      final sortedProducts = List<ProductReportItem>.from(prod?.items ?? [])
+        ..sort((a, b) => b.totalSold.compareTo(a.totalSold));
+      final topProducts = sortedProducts
+          .take(5)
+          .map((p) => {
+                'nama': p.productName,
+                'kategori': p.category,
+                'terjual': p.totalSold,
+                'omset': p.totalRevenue.toInt(),
+                'sisaStok': p.stockRemaining,
+              })
+          .toList();
+
+      final lowStockProducts = (prod?.items ?? [])
+          .where((p) => p.stockRemaining <= 10)
+          .map((p) => {'nama': p.productName, 'sisaStok': p.stockRemaining})
+          .toList();
+
+      final dataPayload = {
+        'periode': widget.dateLabel,
+        'omsetKotor': (fin?.totalGrossSales ?? 0).toInt(),
+        'pendapatanProdukBersih': (fin?.totalRevenue ?? 0).toInt(),
+        'totalOngkir': (fin?.totalShippingCollected ?? 0).toInt(),
+        'totalLossDiskonDanKomplain': (fin?.totalLoss ?? 0).toInt(),
+        'totalPesanan': fin?.totalOrders ?? 0,
+        'pesananSelesai': fin?.deliveredOrders ?? 0,
+        'rataRataOrder': (fin?.averageOrderValue ?? 0).toInt(),
+        'metodeBayar': {
+          'DompetRC': (fin?.walletRevenue ?? 0).toInt(),
+          'COD': (fin?.codRevenue ?? 0).toInt(),
+        },
+        'pendapatanPerKategori': fin?.revenueByCategory ?? {},
+        'produkTerlaris': topProducts,
+        'stokKritis': lowStockProducts,
+        'paketTerverifikasiQR': verifiedCount,
+        'kasusRetur': returnCount,
+      };
+
+      final prompt = '''
+Kamu adalah Analis Bisnis & Keuangan E-Commerce senior untuk toko fashion "Republik Casual".
+Analisa data laporan penjualan periode ${widget.dateLabel} di bawah ini dan berikan insight eksekutif yang tajam, praktis, dan berbasis angka nyata.
+
+Data Laporan:
+${jsonEncode(dataPayload)}
+
+Aturan Penulisan:
+- Gunakan bahasa Indonesia profesional namun mudah dipahami pemilik toko.
+- JANGAN gunakan simbol Markdown seperti ** atau * atau #.
+
+Format JSON Output:
+{
+  "headline": "1 kalimat ringkasan utama performa toko periode ini.",
+  "financialSummary": "Analisa performa omset, pendapatan bersih, dan metode pembayaran paling populer (2-3 kalimat).",
+  "stockAlert": "Analisa produk terlaris dan peringatan produk yang stoknya menipis/perlu restock (2 kalimat).",
+  "returnAnalysis": "Analisa verifikasi QR kemasan dan tingkat retur/komplain (1-2 kalimat).",
+  "actionRecommendations": [
+    "Langkah taktis 1 untuk menaikkan omset atau promo bundling.",
+    "Langkah taktis 2 terkait pengelolaan stok atau pembayaran.",
+    "Langkah taktis 3 terkait kepuasan pelanggan/garansi."
+  ]
+}
+''';
+
+      final result = await GeminiAiService.generateJson(
+        prompt: prompt,
+        temperature: 0.35,
+      );
+
+      if (!mounted) return;
+      setState(() {
+        _analysis = result;
+        _isLoading = false;
+      });
+    } catch (e) {
+      if (!mounted) return;
+      setState(() {
+        _isLoading = false;
+        _error = 'Gagal menjalankan analisa AI. Pastikan koneksi internet aktif.';
+      });
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return Container(
+      height: MediaQuery.of(context).size.height * 0.82,
+      decoration: const BoxDecoration(
+        color: AppColors.offWhite,
+        borderRadius: BorderRadius.vertical(top: Radius.circular(24)),
+      ),
+      child: Column(
+        children: [
+          Container(
+            padding: const EdgeInsets.fromLTRB(20, 12, 12, 12),
+            decoration: const BoxDecoration(
+              color: AppColors.pureWhite,
+              borderRadius: BorderRadius.vertical(top: Radius.circular(24)),
+            ),
+            child: Column(
+              children: [
+                Container(
+                  width: 40,
+                  height: 4,
+                  decoration: BoxDecoration(
+                    color: AppColors.borderGrey,
+                    borderRadius: BorderRadius.circular(2),
+                  ),
+                ),
+                const SizedBox(height: 12),
+                Row(
+                  children: [
+                    Container(
+                      padding: const EdgeInsets.all(8),
+                      decoration: BoxDecoration(
+                        color: const Color(0xFF2563EB).withValues(alpha: 0.12),
+                        borderRadius: BorderRadius.circular(10),
+                      ),
+                      child: const Icon(
+                        Icons.auto_awesome,
+                        color: Color(0xFF2563EB),
+                        size: 20,
+                      ),
+                    ),
+                    const SizedBox(width: 10),
+                    Expanded(
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          const Text(
+                            'AI Business Analyst',
+                            style: TextStyle(
+                              fontSize: 16,
+                              fontWeight: FontWeight.w700,
+                              color: AppColors.pitchBlack,
+                            ),
+                          ),
+                          Text(
+                            'Periode: ${widget.dateLabel}',
+                            style: const TextStyle(
+                              fontSize: 12,
+                              color: AppColors.softGrey,
+                            ),
+                          ),
+                        ],
+                      ),
+                    ),
+                    IconButton(
+                      tooltip: 'Analisa Ulang',
+                      onPressed: _isLoading ? null : _runAnalysis,
+                      icon: const Icon(Icons.refresh_rounded),
+                    ),
+                    IconButton(
+                      onPressed: () => Navigator.pop(context),
+                      icon: const Icon(Icons.close_rounded),
+                    ),
+                  ],
+                ),
+              ],
+            ),
+          ),
+          Expanded(
+            child: _isLoading
+                ? const Center(
+                    child: Column(
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        CircularProgressIndicator(color: Color(0xFF2563EB)),
+                        SizedBox(height: 14),
+                        Text(
+                          'AI sedang menganalisa data penjualan...',
+                          style: TextStyle(
+                            fontSize: 13.5,
+                            fontWeight: FontWeight.w600,
+                            color: AppColors.pitchBlack,
+                          ),
+                        ),
+                      ],
+                    ),
+                  )
+                : _error != null
+                    ? Center(
+                        child: Padding(
+                          padding: const EdgeInsets.all(24),
+                          child: Column(
+                            mainAxisSize: MainAxisSize.min,
+                            children: [
+                              const Icon(
+                                Icons.error_outline,
+                                size: 48,
+                                color: AppColors.error,
+                              ),
+                              const SizedBox(height: 12),
+                              Text(_error!, textAlign: TextAlign.center),
+                              const SizedBox(height: 16),
+                              ElevatedButton(
+                                onPressed: _runAnalysis,
+                                child: const Text('Coba Lagi'),
+                              ),
+                            ],
+                          ),
+                        ),
+                      )
+                    : _buildResultContent(),
+          ),
+        ],
+      ),
+    );
+  }
+
+  Widget _buildResultContent() {
+    final data = _analysis ?? {};
+    final headline = data['headline']?.toString() ?? '';
+    final financial = data['financialSummary']?.toString() ?? '';
+    final stock = data['stockAlert']?.toString() ?? '';
+    final ret = data['returnAnalysis']?.toString() ?? '';
+    final recs = (data['actionRecommendations'] as List<dynamic>?)
+            ?.map((e) => e.toString())
+            .toList() ??
+        [];
+
+    return SingleChildScrollView(
+      padding: const EdgeInsets.all(16),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          if (headline.isNotEmpty)
+            Container(
+              width: double.infinity,
+              padding: const EdgeInsets.all(14),
+              margin: const EdgeInsets.only(bottom: 12),
+              decoration: BoxDecoration(
+                color: AppColors.pitchBlack,
+                borderRadius: BorderRadius.circular(14),
+              ),
+              child: Text(
+                headline,
+                style: const TextStyle(
+                  fontSize: 13.5,
+                  fontWeight: FontWeight.w600,
+                  color: AppColors.pureWhite,
+                  height: 1.4,
+                ),
+              ),
+            ),
+          _insightCard(
+            icon: Icons.payments_outlined,
+            color: const Color(0xFF0F9D58),
+            title: 'Performa Omset & Pembayaran',
+            body: financial,
+          ),
+          _insightCard(
+            icon: Icons.inventory_2_outlined,
+            color: const Color(0xFFD97706),
+            title: 'Produk Terlaris & Peringatan Stok',
+            body: stock,
+          ),
+          _insightCard(
+            icon: Icons.verified_user_outlined,
+            color: const Color(0xFF7C3AED),
+            title: 'Verifikasi QR & Retur',
+            body: ret,
+          ),
+          if (recs.isNotEmpty)
+            Container(
+              width: double.infinity,
+              padding: const EdgeInsets.all(14),
+              decoration: BoxDecoration(
+                color: AppColors.pureWhite,
+                borderRadius: BorderRadius.circular(14),
+                border: Border.all(color: AppColors.borderGrey),
+              ),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  const Row(
+                    children: [
+                      Icon(
+                        Icons.lightbulb_outline_rounded,
+                        size: 18,
+                        color: Color(0xFF2563EB),
+                      ),
+                      SizedBox(width: 8),
+                      Text(
+                        'Rekomendasi Strategi Bisnis',
+                        style: TextStyle(
+                          fontSize: 13.5,
+                          fontWeight: FontWeight.w700,
+                          color: AppColors.pitchBlack,
+                        ),
+                      ),
+                    ],
+                  ),
+                  const SizedBox(height: 10),
+                  ...recs.map(
+                    (r) => Padding(
+                      padding: const EdgeInsets.only(bottom: 8),
+                      child: Row(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          const Icon(
+                            Icons.check_circle_rounded,
+                            size: 16,
+                            color: Color(0xFF2563EB),
+                          ),
+                          const SizedBox(width: 8),
+                          Expanded(
+                            child: Text(
+                              r,
+                              style: const TextStyle(
+                                fontSize: 12.5,
+                                color: AppColors.darkGrey,
+                                height: 1.4,
+                              ),
+                            ),
+                          ),
+                        ],
+                      ),
+                    ),
+                  ),
+                ],
+              ),
+            ),
+        ],
+      ),
+    );
+  }
+
+  Widget _insightCard({
+    required IconData icon,
+    required Color color,
+    required String title,
+    required String body,
+  }) {
+    if (body.isEmpty) return const SizedBox.shrink();
+    return Container(
+      width: double.infinity,
+      padding: const EdgeInsets.all(14),
+      margin: const EdgeInsets.only(bottom: 12),
+      decoration: BoxDecoration(
+        color: AppColors.pureWhite,
+        borderRadius: BorderRadius.circular(14),
+        border: Border.all(color: AppColors.borderGrey),
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Row(
+            children: [
+              Icon(icon, size: 18, color: color),
+              const SizedBox(width: 8),
+              Text(
+                title,
+                style: const TextStyle(
+                  fontSize: 13.5,
+                  fontWeight: FontWeight.w700,
+                  color: AppColors.pitchBlack,
+                ),
+              ),
+            ],
+          ),
+          const SizedBox(height: 8),
+          Text(
+            body,
+            style: const TextStyle(
+              fontSize: 12.5,
+              color: AppColors.darkGrey,
+              height: 1.45,
+            ),
+          ),
+        ],
+      ),
     );
   }
 }

@@ -1,7 +1,8 @@
-import 'dart:io';
+import 'dart:typed_data';
 import 'package:flutter/material.dart';
 import 'package:image_picker/image_picker.dart';
 import '../../../../core/database/hive_db.dart';
+import '../../../../core/services/gemini_ai_service.dart';
 import '../../../../core/theme/app_colors.dart';
 import '../../../../core/theme/app_text_styles.dart';
 import '../../../../core/constants/app_constants.dart';
@@ -24,19 +25,31 @@ class ComplaintScreen extends StatefulWidget {
 
 class _ComplaintScreenState extends State<ComplaintScreen> {
   final _descCtrl = TextEditingController();
-  final List<File> _photos = [];
+  final List<String> _photoPaths = [];
+  final List<Uint8List> _photoBytes = [];
+  final List<String> _photoMimes = [];
   bool _isSubmitting = false;
 
   Future<void> _pickPhoto() async {
     final picker = ImagePicker();
-    final picked = await picker.pickImage(source: ImageSource.gallery, imageQuality: 70);
+    final picked = await picker.pickImage(source: ImageSource.gallery, imageQuality: 75);
     if (picked != null) {
-      setState(() => _photos.add(File(picked.path)));
+      final bytes = await picked.readAsBytes();
+      final isPng = picked.name.toLowerCase().endsWith('.png');
+      setState(() {
+        _photoPaths.add(picked.path);
+        _photoBytes.add(bytes);
+        _photoMimes.add(isPng ? 'image/png' : 'image/jpeg');
+      });
     }
   }
 
   void _removePhoto(int index) {
-    setState(() => _photos.removeAt(index));
+    setState(() {
+      _photoPaths.removeAt(index);
+      _photoBytes.removeAt(index);
+      _photoMimes.removeAt(index);
+    });
   }
 
   Future<void> _submitComplaint() async {
@@ -54,6 +67,46 @@ class _ComplaintScreenState extends State<ComplaintScreen> {
 
     setState(() => _isSubmitting = true);
 
+    Map<String, dynamic>? aiTriage;
+    if (_photoBytes.isNotEmpty) {
+      try {
+        final prompt = '''
+Kamu adalah sistem AI Auto-Triage untuk memverifikasi keluhan/retur produk fashion di toko "Republik Casual".
+Keluhan pembeli: "$desc"
+
+Analisa foto bukti yang dilampirkan pembeli dan cek apakah kondisi pada foto sesuai dengan keluhan yang ditulis (misal: cacat jahitan, noda, sobek, salah warna/ukuran, atau kemasan rusak).
+Tulis jawaban dalam bahasa Indonesia yang objektif, singkat, dan TANPA simbol Markdown (** atau *).
+
+Format JSON Output:
+{
+  "recommendation": "Layak Disetujui" | "Perlu Tinjauan Manual" | "Kurang Bukti",
+  "confidence": 85,
+  "summary": "Ringkasan temuan visual pada foto dalam 1-2 kalimat."
+}
+''';
+        final res = await GeminiAiService.analyzeImageJson(
+          imageBytes: _photoBytes.first,
+          prompt: prompt,
+          mimeType: _photoMimes.first,
+        );
+        aiTriage = {
+          'recommendation':
+              res['recommendation']?.toString() ?? 'Perlu Tinjauan Manual',
+          'confidence': (res['confidence'] as num?)?.toInt() ?? 75,
+          'summary': res['summary']?.toString() ??
+              'Foto telah diperiksa oleh AI.',
+        };
+      } catch (_) {
+        aiTriage = null;
+      }
+    } else {
+      aiTriage = {
+        'recommendation': 'Perlu Tinjauan Manual',
+        'confidence': 0,
+        'summary': 'Pembeli tidak melampirkan foto bukti kerusakan.',
+      };
+    }
+
     final session = HiveDb.instance.getUserSession();
     final complaint = {
       'id': DateTime.now().millisecondsSinceEpoch.toString(),
@@ -63,7 +116,8 @@ class _ComplaintScreenState extends State<ComplaintScreen> {
       'userEmail': session?['email'] ?? '',
       'userName': session?['name'] ?? '',
       'description': desc,
-      'photos': _photos.map((f) => f.path).toList(),
+      'photos': _photoPaths,
+      'aiTriage': aiTriage,
       'status': 'pending',
       'refundAmount': widget.orderTotal * 0.3,
       'createdAt': DateTime.now().toIso8601String(),
@@ -179,9 +233,9 @@ class _ComplaintScreenState extends State<ComplaintScreen> {
               spacing: AppConstants.spacingM,
               runSpacing: AppConstants.spacingM,
               children: [
-                ..._photos.asMap().entries.map((entry) {
+                ..._photoBytes.asMap().entries.map((entry) {
                   final index = entry.key;
-                  final file = entry.value;
+                  final bytes = entry.value;
                   return Stack(
                     children: [
                       Container(
@@ -193,7 +247,7 @@ class _ComplaintScreenState extends State<ComplaintScreen> {
                         ),
                         child: ClipRRect(
                           borderRadius: BorderRadius.circular(AppConstants.radiusM - 1),
-                          child: Image.file(file, fit: BoxFit.cover),
+                          child: Image.memory(bytes, fit: BoxFit.cover),
                         ),
                       ),
                       Positioned(
@@ -214,7 +268,7 @@ class _ComplaintScreenState extends State<ComplaintScreen> {
                     ],
                   );
                 }),
-                if (_photos.length < 3)
+                if (_photoBytes.length < 3)
                   GestureDetector(
                     onTap: _pickPhoto,
                     child: Container(

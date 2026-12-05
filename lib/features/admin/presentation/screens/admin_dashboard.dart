@@ -596,16 +596,16 @@ class _AdminDashboardState extends State<AdminDashboard> {
   }
 
   Widget _buildPaymentChart(List<OrderModel> orders) {
-    final qris = orders.where((o) => o.paymentMethod == PaymentMethod.qris).length.toDouble();
+    final wallet = orders.where((o) => o.paymentMethod == PaymentMethod.wallet).length.toDouble();
     final cod = orders.where((o) => o.paymentMethod == PaymentMethod.cod).length.toDouble();
-    if (qris == 0 && cod == 0) {
+    if (wallet == 0 && cod == 0) {
       return const Center(child: Text('Belum ada data', style: TextStyle(fontSize: 12, color: AppColors.softGrey)));
     }
 
     return PieChart(
       PieChartData(
         sections: [
-          PieChartSectionData(value: qris, title: 'QRIS', color: AppColors.pitchBlack, radius: 50, titleStyle: const TextStyle(fontSize: 11, fontWeight: FontWeight.w600, color: AppColors.pureWhite)),
+          PieChartSectionData(value: wallet, title: 'Dompet RC', color: AppColors.pitchBlack, radius: 50, titleStyle: const TextStyle(fontSize: 11, fontWeight: FontWeight.w600, color: AppColors.pureWhite)),
           PieChartSectionData(value: cod, title: 'COD', color: AppColors.softGrey, radius: 50, titleStyle: const TextStyle(fontSize: 11, fontWeight: FontWeight.w600, color: AppColors.pureWhite)),
         ],
         sectionsSpace: 3,

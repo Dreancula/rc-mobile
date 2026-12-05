@@ -137,6 +137,7 @@ class _AdminComplaintScreenState extends State<AdminComplaintScreen> {
                 c['description'] as String? ?? '',
               ),
               const SizedBox(height: AppConstants.spacingM),
+              _buildAiTriageSection(c),
               _buildPhotoSection(c),
               _buildRefundInfo(c),
               const SizedBox(height: AppConstants.spacingM),
@@ -869,6 +870,101 @@ class _AdminComplaintScreenState extends State<AdminComplaintScreen> {
             ),
           ],
         ),
+      ),
+    );
+  }
+
+  Widget _buildAiTriageSection(Map<String, dynamic> c) {
+    final triage = c['aiTriage'];
+    if (triage == null || triage is! Map) return const SizedBox.shrink();
+
+    final rec = triage['recommendation']?.toString() ?? 'Perlu Tinjauan Manual';
+    final conf = (triage['confidence'] as num?)?.toInt() ?? 0;
+    final summary = triage['summary']?.toString() ?? '';
+
+    Color badgeColor;
+    IconData badgeIcon;
+    if (rec.toLowerCase().contains('layak') || rec.toLowerCase().contains('setuju')) {
+      badgeColor = const Color(0xFF16A34A);
+      badgeIcon = Icons.verified_rounded;
+    } else if (rec.toLowerCase().contains('kurang')) {
+      badgeColor = AppColors.error;
+      badgeIcon = Icons.warning_amber_rounded;
+    } else {
+      badgeColor = const Color(0xFFD97706);
+      badgeIcon = Icons.manage_search_rounded;
+    }
+
+    return Container(
+      width: double.infinity,
+      margin: const EdgeInsets.only(bottom: AppConstants.spacingM),
+      padding: const EdgeInsets.all(14),
+      decoration: BoxDecoration(
+        color: badgeColor.withValues(alpha: 0.08),
+        borderRadius: BorderRadius.circular(AppConstants.radiusM),
+        border: Border.all(color: badgeColor.withValues(alpha: 0.3)),
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Row(
+            children: [
+              Icon(Icons.auto_awesome, size: 16, color: badgeColor),
+              const SizedBox(width: 6),
+              const Text(
+                'Hasil Analisa AI Auto-Triage',
+                style: TextStyle(
+                  fontSize: 12.5,
+                  fontWeight: FontWeight.w700,
+                  color: AppColors.pitchBlack,
+                ),
+              ),
+              const Spacer(),
+              if (conf > 0)
+                Container(
+                  padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 2),
+                  decoration: BoxDecoration(
+                    color: AppColors.pureWhite,
+                    borderRadius: BorderRadius.circular(10),
+                  ),
+                  child: Text(
+                    'Skor: $conf%',
+                    style: TextStyle(
+                      fontSize: 10.5,
+                      fontWeight: FontWeight.w700,
+                      color: badgeColor,
+                    ),
+                  ),
+                ),
+            ],
+          ),
+          const SizedBox(height: 8),
+          Row(
+            children: [
+              Icon(badgeIcon, size: 15, color: badgeColor),
+              const SizedBox(width: 6),
+              Text(
+                'Rekomendasi: $rec',
+                style: TextStyle(
+                  fontSize: 12.5,
+                  fontWeight: FontWeight.w700,
+                  color: badgeColor,
+                ),
+              ),
+            ],
+          ),
+          if (summary.isNotEmpty) ...[
+            const SizedBox(height: 6),
+            Text(
+              summary,
+              style: const TextStyle(
+                fontSize: 12,
+                color: AppColors.darkGrey,
+                height: 1.4,
+              ),
+            ),
+          ],
+        ],
       ),
     );
   }

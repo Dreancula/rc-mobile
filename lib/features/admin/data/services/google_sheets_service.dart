@@ -5,6 +5,7 @@ import 'package:rc_mobile_v2/features/home/domain/models/order_model.dart';
 
 class GoogleSheetsService {
   static const String _webhookKey = 'google_sheets_webhook_url';
+  static const String _sheetUrlKey = 'google_sheets_doc_url';
 
   /// Ambil URL webhook yang tersimpan di Hive, atau default
   static String getSavedWebhookUrl() {
@@ -20,6 +21,20 @@ class GoogleSheetsService {
   static Future<void> saveWebhookUrl(String url) async {
     final box = HiveDb.instance.authBox;
     await box.put(_webhookKey, url.trim());
+  }
+
+  /// Ambil URL Google Spreadsheet yang tersimpan di Hive, atau default
+  static String getSavedSheetUrl() {
+    final box = HiveDb.instance.authBox;
+    final saved = box.get(_sheetUrlKey, defaultValue: '') as String;
+    if (saved.trim().isNotEmpty) return saved;
+    return 'https://docs.google.com/spreadsheets/d/1aU_Lad9XILvsKVVLuQ6HXnVC9wv8u_OXGJMECI27Nkk/edit?usp=sharing';
+  }
+
+  /// Simpan URL Google Spreadsheet ke Hive
+  static Future<void> saveSheetUrl(String url) async {
+    final box = HiveDb.instance.authBox;
+    await box.put(_sheetUrlKey, url.trim());
   }
 
   /// Format dan kirim data komprehensif ke Google Sheets (Dashboard, Transaksi, & Garansi)
@@ -167,16 +182,22 @@ class GoogleSheetsService {
         try {
           final resJson = jsonDecode(response.body) as Map<String, dynamic>;
           final isSuccess = resJson['status'] == 'success' || resJson['success'] == true;
+          final returnedSheetUrl = resJson['sheetUrl']?.toString().trim() ?? '';
+          if (returnedSheetUrl.isNotEmpty) {
+            await saveSheetUrl(returnedSheetUrl);
+          }
           return {
             'success': isSuccess,
             'message': resJson['message'] ?? 'Berhasil mendorong ${orders.length} transaksi ke 3 Tab Google Sheets!',
             'rowsAdded': resJson['rowsAdded'] ?? orders.length,
+            'sheetUrl': returnedSheetUrl.isNotEmpty ? returnedSheetUrl : getSavedSheetUrl(),
           };
         } catch (_) {
           return {
             'success': true,
             'message': 'Berhasil mendorong ${orders.length} transaksi ke 3 Tab Google Sheets!',
             'rowsAdded': orders.length,
+            'sheetUrl': getSavedSheetUrl(),
           };
         }
       } else {
