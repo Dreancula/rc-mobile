@@ -1,6 +1,7 @@
 import 'package:flutter/foundation.dart';
 import 'package:supabase_flutter/supabase_flutter.dart';
 import '../database/hive_db.dart';
+import '../models/notification_model.dart';
 import '../../features/home/domain/models/category_model.dart';
 import '../../features/home/domain/models/product_model.dart';
 import '../../features/home/domain/models/order_model.dart';
@@ -201,6 +202,7 @@ class SupabaseService {
       'city': m['city']?.toString() ?? '',
       'walletBalance': (m['wallet_balance'] as num?)?.toDouble() ?? 0.0,
       'points': (m['points'] as num?)?.toInt() ?? 0,
+      'pointsBalance': (m['points'] as num?)?.toInt() ?? 0,
       'referralCode': m['referral_code']?.toString(),
       'referredBy': m['referred_by']?.toString(),
       'redeemedVouchers': (m['redeemed_vouchers'] as List?)
@@ -259,7 +261,7 @@ class SupabaseService {
         'province': u['province']?.toString() ?? '',
         'city': u['city']?.toString() ?? '',
         'wallet_balance': (u['walletBalance'] as num?)?.toDouble() ?? 0.0,
-        'points': (u['points'] as num?)?.toInt() ?? 0,
+        'points': ((u['points'] ?? u['pointsBalance']) as num?)?.toInt() ?? 0,
         'referral_code': refCode,
         'referred_by': u['referredBy'],
         'redeemed_vouchers': u['redeemedVouchers'] ?? <String>[],
@@ -330,21 +332,24 @@ class SupabaseService {
   // ==================== REFERRAL SYSTEM ====================
 
   static Future<String> getOrCreateReferralCode(String email, String name) async {
+    // Selalu cek data terbaru dari Supabase dulu agar tidak menimpa poin/saldo terbaru!
+    final remote = await getUserByEmail(email);
+    if (remote != null && (remote['referralCode']?.toString().isNotEmpty ?? false)) {
+      await HiveDb.instance.usersBox.put(email, remote);
+      return remote['referralCode'].toString();
+    }
+
     final localRaw = HiveDb.instance.usersBox.get(email);
     Map<String, dynamic>? userMap;
     if (localRaw is Map) {
       userMap = Map<String, dynamic>.from(localRaw);
       final existing = userMap['referralCode']?.toString() ?? '';
       if (existing.isNotEmpty) {
-        await upsertUser(userMap);
+        if (remote == null) {
+          await upsertUser(userMap);
+        }
         return existing;
       }
-    }
-
-    final remote = await getUserByEmail(email);
-    if (remote != null && (remote['referralCode']?.toString().isNotEmpty ?? false)) {
-      await HiveDb.instance.usersBox.put(email, remote);
-      return remote['referralCode'].toString();
     }
 
     final code = generateReferralCode(name, email);
@@ -458,16 +463,58 @@ class SupabaseService {
       await HiveDb.instance.vouchersBox.put(ownerVoucher['id'], ownerVoucher);
 
       final ownerRedeemed = List<String>.from(owner['redeemedVouchers'] ?? []);
-      ownerRedeemed.add(ownerVoucher['id'].toString());
+      if (!ownerRedeemed.contains(ownerVoucher['id'].toString())) {
+        ownerRedeemed.add(ownerVoucher['id'].toString());
+      }
+      final newOwnerPoints = ((owner['points'] as int?) ?? 0) + 50;
       owner['redeemedVouchers'] = ownerRedeemed;
-      owner['points'] = ((owner['points'] as int?) ?? 0) + 50;
-      await upsertUser(owner);
+      owner['points'] = newOwnerPoints;
+      owner['pointsBalance'] = newOwnerPoints;
+      await client
+          .from('app_users')
+          .update({
+            'points': newOwnerPoints,
+            'redeemed_vouchers': ownerRedeemed,
+          })
+          .eq('email', ownerEmail);
       await HiveDb.instance.usersBox.put(ownerEmail, owner);
+
+      // 6. Kirim Notifikasi ke KEDUA PIHAK (Pemakai Kode & Pemilik Kode) lewat Supabase
+      final nowDt = DateTime.now();
+      final claimerNotif = NotificationModel(
+        id: 'notif_ref_c_$shortStamp',
+        title: '🎉 Kode Referral Berhasil Diklaim!',
+        body:
+            'Selamat! Kamu memakai kode $cleanCode dari $ownerName dan mendapatkan hadiah: Voucher Diskon 15% (PROMO REFERRAL 15%). Langsung cek menu Voucher!',
+        type: NotificationType.referralReward,
+        orderId: cleanCode,
+        isRead: false,
+        createdAt: nowDt,
+        recipient: claimerEmail,
+      );
+      final ownerNotif = NotificationModel(
+        id: 'notif_ref_o_$shortStamp',
+        title: '🎁 Kode Referralmu Digunakan!',
+        body:
+            '$claimerEmail baru saja memakai kode referralmu ($cleanCode)! Kamu mendapatkan hadiah: +50 Poin RC dan Voucher Diskon 15% (REWARD AJAK TEMAN 15%).',
+        type: NotificationType.referralReward,
+        orderId: cleanCode,
+        isRead: false,
+        createdAt: nowDt,
+        recipient: ownerEmail,
+      );
+
+      await upsertNotification(claimerNotif);
+      await upsertNotification(ownerNotif);
+      await HiveDb.instance.notificationsBox
+          .put(claimerNotif.id, claimerNotif.toMap());
 
       return {
         'success': true,
+        'ownerName': ownerName,
+        'reward': 'Voucher Diskon 15% (PROMO REFERRAL 15%)',
         'message':
-            'Berhasil! Kode dari $ownerName valid. Voucher Diskon 15% sudah masuk ke daftar voucher Anda!',
+            'Berhasil! Kode dari $ownerName valid. Kamu mendapatkan Voucher Diskon 15%!',
       };
     } catch (e) {
       debugPrint('⚠️ Referral claim error: $e');
@@ -475,6 +522,59 @@ class SupabaseService {
         'success': false,
         'message': 'Gagal memverifikasi kode referral: $e',
       };
+    }
+  }
+
+  // ==================== NOTIFICATIONS ====================
+
+  static Future<List<NotificationModel>> getNotifications({
+    String? recipient,
+  }) async {
+    try {
+      var query = client.from('notifications').select();
+      if (recipient != null && recipient.isNotEmpty) {
+        query = query.or('recipient.eq.$recipient,recipient.eq.both');
+      }
+      final response = await query.order('created_at', ascending: false);
+      return (response as List).map((raw) {
+        final m = Map<String, dynamic>.from(raw as Map);
+        return NotificationModel(
+          id: m['id']?.toString() ?? '',
+          title: m['title']?.toString() ?? '',
+          body: m['body']?.toString() ?? '',
+          type: NotificationType.values.firstWhere(
+            (t) => t.name == m['type']?.toString(),
+            orElse: () => NotificationType.newOrder,
+          ),
+          orderId: m['order_id']?.toString(),
+          isRead: m['is_read'] as bool? ?? false,
+          createdAt: DateTime.tryParse(m['created_at']?.toString() ?? '') ??
+              DateTime.now(),
+          recipient: m['recipient']?.toString() ?? 'both',
+        );
+      }).toList();
+    } catch (e) {
+      debugPrint('⚠️ Failed to fetch notifications from Supabase: $e');
+      return [];
+    }
+  }
+
+  static Future<bool> upsertNotification(NotificationModel n) async {
+    try {
+      await client.from('notifications').upsert({
+        'id': n.id,
+        'title': n.title,
+        'body': n.body,
+        'type': n.type.name,
+        'order_id': n.orderId,
+        'is_read': n.isRead,
+        'created_at': n.createdAt.toIso8601String(),
+        'recipient': n.recipient,
+      });
+      return true;
+    } catch (e) {
+      debugPrint('⚠️ Failed to upsert notification in Supabase: $e');
+      return false;
     }
   }
 
@@ -580,6 +680,14 @@ class SupabaseService {
       }
       for (final rV in remoteVouchers) {
         await HiveDb.instance.vouchersBox.put(rV['id'], rV);
+      }
+
+      // 7. Sync Notifications
+      final activeEmail =
+          HiveDb.instance.getUserSession()?['email']?.toString();
+      final remoteNotifs = await getNotifications(recipient: activeEmail);
+      for (final rn in remoteNotifs) {
+        await HiveDb.instance.notificationsBox.put(rn.id, rn.toMap());
       }
 
       debugPrint('✅ Supabase & Hive sync completed successfully!');

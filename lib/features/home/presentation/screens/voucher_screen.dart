@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import '../../../../core/database/hive_db.dart';
+import '../../../../core/models/notification_model.dart';
 import '../../../../core/services/supabase_service.dart';
 import '../../../../core/theme/app_colors.dart';
 import '../../../../core/theme/app_text_styles.dart';
@@ -54,11 +55,65 @@ class _VoucherScreenState extends State<VoucherScreen>
       for (final rv in remoteVouchers) {
         await _db.vouchersBox.put(rv['id'], rv);
       }
+      final remoteNotifs = await SupabaseService.getNotifications(recipient: email);
+      NotificationModel? unreadReferralNotif;
+      for (final rn in remoteNotifs) {
+        await _db.notificationsBox.put(rn.id, rn.toMap());
+        if (!rn.isRead && rn.type == NotificationType.referralReward) {
+          unreadReferralNotif ??= rn;
+        }
+      }
       if (mounted) {
         setState(() => _myReferralCode = code);
         _loadData();
+        if (unreadReferralNotif != null) {
+          final n = unreadReferralNotif;
+          await _db.markNotificationAsRead(n.id);
+          if (mounted) {
+            _showRewardDialog(n.title, n.body);
+          }
+        }
       }
     }
+  }
+
+  void _showRewardDialog(String title, String body) {
+    showDialog(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(16)),
+        title: Row(
+          children: [
+            const Icon(Icons.card_giftcard_rounded,
+                color: Color(0xFF7C3AED), size: 24),
+            const SizedBox(width: 8),
+            Expanded(
+              child: Text(
+                title,
+                style: const TextStyle(
+                    fontSize: 16, fontWeight: FontWeight.w700),
+              ),
+            ),
+          ],
+        ),
+        content: Text(
+          body,
+          style: const TextStyle(fontSize: 13.5, height: 1.45),
+        ),
+        actions: [
+          ElevatedButton(
+            onPressed: () => Navigator.pop(ctx),
+            style: ElevatedButton.styleFrom(
+              backgroundColor: AppColors.pitchBlack,
+              foregroundColor: AppColors.pureWhite,
+              shape: RoundedRectangleBorder(
+                  borderRadius: BorderRadius.circular(10)),
+            ),
+            child: const Text('Mantap!'),
+          ),
+        ],
+      ),
+    );
   }
 
   Future<void> _claimReferral() async {
@@ -98,14 +153,24 @@ class _VoucherScreenState extends State<VoucherScreen>
     if (res['success'] == true) {
       _refCodeCtrl.clear();
       _loadData();
+      _showRewardDialog(
+        '🎉 Kode Referral Berhasil Diklaim!',
+        res['message']?.toString() ??
+            'Kamu mendapatkan Voucher Diskon 15%!',
+      );
     }
   }
 
   void _loadData() {
+    final email = _db.getUserSession()?['email']?.toString() ?? '';
     final all = _db.getActiveVouchers();
     final redeemed = _db.getRedeemedVoucherIds();
     setState(() {
-      _myVouchers = all.where((v) => redeemed.contains(v['id'])).toList();
+      _myVouchers = all
+          .where((v) =>
+              redeemed.contains(v['id']) ||
+              (email.isNotEmpty && v['ownerEmail'] == email))
+          .toList();
       _pointVouchers = all.where((v) => v['isPointExchange'] == true).toList();
       _pointsBalance = _db.getPointsBalance();
     });
@@ -169,6 +234,13 @@ class _VoucherScreenState extends State<VoucherScreen>
         ),
         title: const Text('Voucher', style: AppTextStyles.heading4),
         centerTitle: true,
+        actions: [
+          IconButton(
+            tooltip: 'Sinkronkan Poin & Voucher',
+            icon: const Icon(Icons.refresh_rounded, color: AppColors.primaryBlack),
+            onPressed: _loadReferralAndSync,
+          ),
+        ],
       ),
       body: Column(
         children: [

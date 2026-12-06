@@ -5,6 +5,7 @@ enum NotificationType {
   orderShipped,
   orderDelivered,
   orderCancelled,
+  referralReward,
 }
 
 class NotificationModel {
@@ -43,7 +44,10 @@ class NotificationModel {
     id: map['id'] as String,
     title: map['title'] as String,
     body: map['body'] as String,
-    type: NotificationType.values.byName(map['type'] as String),
+    type: NotificationType.values.firstWhere(
+      (t) => t.name == map['type'],
+      orElse: () => NotificationType.newOrder,
+    ),
     orderId: map['orderId'] as String?,
     isRead: map['isRead'] as bool? ?? false,
     createdAt: DateTime.parse(map['createdAt'] as String),

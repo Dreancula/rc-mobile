@@ -1256,7 +1256,7 @@ class HiveDb {
     final raw = usersBox.get(email);
     if (raw == null) return 0;
     final data = raw is Map ? Map<String, dynamic>.from(raw) : <String, dynamic>{};
-    return (data['pointsBalance'] as num?)?.toInt() ?? 0;
+    return ((data['pointsBalance'] ?? data['points']) as num?)?.toInt() ?? 0;
   }
 
   Future<void> addPoints(int points) async {
@@ -1267,8 +1267,11 @@ class HiveDb {
     final raw = usersBox.get(email);
     if (raw == null) return;
     final data = raw is Map ? Map<String, dynamic>.from(raw) : <String, dynamic>{};
-    data['pointsBalance'] = ((data['pointsBalance'] as num?)?.toInt() ?? 0) + points;
+    final updated = (((data['pointsBalance'] ?? data['points']) as num?)?.toInt() ?? 0) + points;
+    data['pointsBalance'] = updated;
+    data['points'] = updated;
     await usersBox.put(email, data);
+    SupabaseService.upsertUser(data);
   }
 
   Future<void> deductPoints(int points) async {
@@ -1279,16 +1282,19 @@ class HiveDb {
     final raw = usersBox.get(email);
     if (raw == null) return;
     final data = raw is Map ? Map<String, dynamic>.from(raw) : <String, dynamic>{};
-    final current = (data['pointsBalance'] as num?)?.toInt() ?? 0;
-    data['pointsBalance'] = (current - points).clamp(0, current);
+    final current = ((data['pointsBalance'] ?? data['points']) as num?)?.toInt() ?? 0;
+    final updated = (current - points).clamp(0, current);
+    data['pointsBalance'] = updated;
+    data['points'] = updated;
     await usersBox.put(email, data);
+    SupabaseService.upsertUser(data);
   }
 
   int getPointsBalanceByEmail(String email) {
     final raw = usersBox.get(email);
     if (raw == null) return 0;
     final data = raw is Map ? Map<String, dynamic>.from(raw) : <String, dynamic>{};
-    return (data['pointsBalance'] as num?)?.toInt() ?? 0;
+    return ((data['pointsBalance'] ?? data['points']) as num?)?.toInt() ?? 0;
   }
 
   Future<void> setPointsBalanceByEmail(String email, int points) async {
@@ -1603,6 +1609,7 @@ class HiveDb {
 
   Future<void> saveNotification(NotificationModel notif) async {
     await notificationsBox.put(notif.id, notif.toMap());
+    SupabaseService.upsertNotification(notif);
   }
 
   List<NotificationModel> getNotifications() {
@@ -1637,6 +1644,7 @@ class HiveDb {
     final data = Map<String, dynamic>.from(raw);
     data['isRead'] = true;
     await notificationsBox.put(id, data);
+    SupabaseService.upsertNotification(NotificationModel.fromMap(data));
   }
 
   Future<void> markAllNotificationsAsRead() async {

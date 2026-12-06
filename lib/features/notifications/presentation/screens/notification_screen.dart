@@ -1,7 +1,9 @@
 import 'package:flutter/material.dart';
 import 'package:provider/provider.dart';
 import '../../../../core/models/notification_model.dart';
+import '../../../../core/database/hive_db.dart';
 import '../../../../core/services/notification_service.dart';
+import '../../../../core/services/supabase_service.dart';
 import '../../../../core/theme/app_colors.dart';
 import '../../../../core/theme/app_text_styles.dart';
 import '../../../../core/constants/app_constants.dart';
@@ -40,6 +42,17 @@ class NotificationScreen extends StatelessWidget {
               ),
             ),
             actions: [
+              IconButton(
+                tooltip: 'Sinkronkan Notifikasi',
+                icon: const Icon(Icons.refresh_rounded, color: AppColors.pitchBlack, size: 20),
+                onPressed: () async {
+                  final remote = await SupabaseService.getNotifications(recipient: recipient);
+                  for (final n in remote) {
+                    await HiveDb.instance.notificationsBox.put(n.id, n.toMap());
+                  }
+                  await notifService.refresh();
+                },
+              ),
               if (unreadCount > 0)
                 TextButton(
                   onPressed: () => notifService.markAllAsRead(),
@@ -189,6 +202,8 @@ class NotificationScreen extends StatelessWidget {
         return Icons.check_circle_rounded;
       case NotificationType.orderCancelled:
         return Icons.cancel_rounded;
+      case NotificationType.referralReward:
+        return Icons.card_giftcard_rounded;
     }
   }
 
@@ -206,6 +221,8 @@ class NotificationScreen extends StatelessWidget {
         return AppColors.success;
       case NotificationType.orderCancelled:
         return AppColors.error;
+      case NotificationType.referralReward:
+        return const Color(0xFF7C3AED);
     }
   }
 

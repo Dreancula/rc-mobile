@@ -61,6 +61,11 @@ class NotificationService extends ChangeNotifier {
     _unreadAdminCount = _db.getUnreadNotificationCount(recipient: 'admin');
   }
 
+  Future<void> refresh() async {
+    _refreshUnreadCount();
+    notifyListeners();
+  }
+
   Future<void> markAsRead(String id) async {
     await _db.markNotificationAsRead(id);
     _refreshUnreadCount();
