@@ -114,6 +114,370 @@ class SupabaseService {
     }
   }
 
+  // ==================== COMPLAINTS ====================
+
+  /// Fetch all complaints from Supabase
+  static Future<List<Map<String, dynamic>>> getComplaints() async {
+    try {
+      final response = await client
+          .from('complaints')
+          .select()
+          .order('created_at', ascending: false);
+      return (response as List).map((raw) {
+        final m = Map<String, dynamic>.from(raw as Map);
+        return {
+          'id': m['id']?.toString() ?? '',
+          'orderId': m['order_id']?.toString() ?? '',
+          'orderNumber': m['order_number']?.toString() ?? '',
+          'orderTotal': (m['order_total'] as num?)?.toDouble() ?? 0.0,
+          'userEmail': m['user_email']?.toString() ?? '',
+          'userName': m['user_name']?.toString() ?? '',
+          'description': m['description']?.toString() ?? '',
+          'photos': (m['photos'] as List?)?.map((e) => e.toString()).toList() ?? <String>[],
+          'aiTriage': m['ai_triage'],
+          'status': m['status']?.toString() ?? 'pending',
+          'refundAmount': (m['refund_amount'] as num?)?.toDouble() ?? 0.0,
+          'createdAt': m['created_at']?.toString() ?? DateTime.now().toIso8601String(),
+          'resolvedAt': m['resolved_at']?.toString(),
+        };
+      }).toList();
+    } catch (e) {
+      debugPrint('⚠️ Failed to fetch complaints from Supabase: $e');
+      return [];
+    }
+  }
+
+  /// Insert or update complaint in Supabase
+  static Future<bool> upsertComplaint(Map<String, dynamic> c) async {
+    try {
+      await client.from('complaints').upsert({
+        'id': c['id'],
+        'order_id': c['orderId'],
+        'order_number': c['orderNumber'],
+        'order_total': c['orderTotal'],
+        'user_email': c['userEmail'],
+        'user_name': c['userName'],
+        'description': c['description'],
+        'photos': c['photos'] ?? [],
+        'ai_triage': c['aiTriage'],
+        'status': c['status'] ?? 'pending',
+        'refund_amount': c['refundAmount'] ?? 0,
+        'created_at': c['createdAt'],
+        'resolved_at': c['resolvedAt'],
+      });
+      return true;
+    } catch (e) {
+      debugPrint('⚠️ Failed to upsert complaint in Supabase: $e');
+      return false;
+    }
+  }
+
+  // ==================== USERS (app_users) ====================
+
+  static String generateReferralCode(String name, String email) {
+    final cleanName = name
+        .toUpperCase()
+        .replaceAll(RegExp(r'[^A-Z]'), '');
+    final prefix = cleanName.length >= 4
+        ? cleanName.substring(0, 4)
+        : (cleanName.isNotEmpty ? cleanName.padRight(4, 'X') : 'USER');
+    final hash = (email.hashCode.abs() % 9000 + 1000).toString();
+    return 'RC-$prefix$hash';
+  }
+
+  static Map<String, dynamic> _mapSupabaseUserToLocal(Map<String, dynamic> m) {
+    return {
+      'id': m['id']?.toString() ?? '',
+      'name': m['name']?.toString() ?? '',
+      'email': m['email']?.toString() ?? '',
+      'password': m['password']?.toString() ?? '',
+      'role': m['role']?.toString() ?? 'user',
+      'isActive': m['is_active'] ?? true,
+      'isEmailVerified': m['is_email_verified'] ?? false,
+      'isPhoneVerified': m['is_email_verified'] ?? false,
+      'address': m['address']?.toString() ?? '',
+      'phone': m['phone']?.toString() ?? '',
+      'province': m['province']?.toString() ?? '',
+      'city': m['city']?.toString() ?? '',
+      'walletBalance': (m['wallet_balance'] as num?)?.toDouble() ?? 0.0,
+      'points': (m['points'] as num?)?.toInt() ?? 0,
+      'referralCode': m['referral_code']?.toString(),
+      'referredBy': m['referred_by']?.toString(),
+      'redeemedVouchers': (m['redeemed_vouchers'] as List?)
+              ?.map((e) => e.toString())
+              .toList() ??
+          <String>[],
+    };
+  }
+
+  static Future<List<Map<String, dynamic>>> getUsers() async {
+    try {
+      final response = await client.from('app_users').select();
+      return (response as List)
+          .map((e) => _mapSupabaseUserToLocal(Map<String, dynamic>.from(e as Map)))
+          .toList();
+    } catch (e) {
+      debugPrint('⚠️ Failed to fetch users from Supabase: $e');
+      return [];
+    }
+  }
+
+  static Future<Map<String, dynamic>?> getUserByEmail(String email) async {
+    try {
+      final response = await client
+          .from('app_users')
+          .select()
+          .eq('email', email)
+          .maybeSingle();
+      if (response == null) return null;
+      return _mapSupabaseUserToLocal(Map<String, dynamic>.from(response));
+    } catch (e) {
+      debugPrint('⚠️ Failed to fetch user $email from Supabase: $e');
+      return null;
+    }
+  }
+
+  static Future<bool> upsertUser(Map<String, dynamic> u) async {
+    try {
+      final email = u['email']?.toString() ?? '';
+      if (email.isEmpty) return false;
+      final name = u['name']?.toString() ?? 'User';
+      final refCode = (u['referralCode']?.toString().isNotEmpty ?? false)
+          ? u['referralCode'].toString()
+          : generateReferralCode(name, email);
+
+      await client.from('app_users').upsert({
+        'email': email,
+        'id': u['id']?.toString() ?? DateTime.now().millisecondsSinceEpoch.toString(),
+        'name': name,
+        'password': u['password']?.toString() ?? '',
+        'role': u['role']?.toString() ?? 'user',
+        'is_active': u['isActive'] ?? true,
+        'is_email_verified': u['isEmailVerified'] ?? u['isPhoneVerified'] ?? false,
+        'address': u['address']?.toString() ?? '',
+        'phone': u['phone']?.toString() ?? '',
+        'province': u['province']?.toString() ?? '',
+        'city': u['city']?.toString() ?? '',
+        'wallet_balance': (u['walletBalance'] as num?)?.toDouble() ?? 0.0,
+        'points': (u['points'] as num?)?.toInt() ?? 0,
+        'referral_code': refCode,
+        'referred_by': u['referredBy'],
+        'redeemed_vouchers': u['redeemedVouchers'] ?? <String>[],
+      });
+      return true;
+    } catch (e) {
+      debugPrint('⚠️ Failed to upsert user in Supabase: $e');
+      return false;
+    }
+  }
+
+  // ==================== VOUCHERS ====================
+
+  static Future<List<Map<String, dynamic>>> getVouchers() async {
+    try {
+      final response = await client
+          .from('vouchers')
+          .select()
+          .order('created_at', ascending: false);
+      return (response as List).map((raw) {
+        final m = Map<String, dynamic>.from(raw as Map);
+        return {
+          'id': m['id']?.toString() ?? '',
+          'name': m['name']?.toString() ?? '',
+          'discountPercent': (m['discount_percent'] as num?)?.toDouble() ?? 0.0,
+          'isActive': m['is_active'] ?? true,
+          'isPointExchange': m['is_point_exchange'] ?? false,
+          'pointCost': (m['point_cost'] as num?)?.toInt() ?? 0,
+          'ownerEmail': m['owner_email']?.toString(),
+          'createdAt': m['created_at']?.toString() ?? DateTime.now().toIso8601String(),
+        };
+      }).toList();
+    } catch (e) {
+      debugPrint('⚠️ Failed to fetch vouchers from Supabase: $e');
+      return [];
+    }
+  }
+
+  static Future<bool> upsertVoucher(Map<String, dynamic> v) async {
+    try {
+      await client.from('vouchers').upsert({
+        'id': v['id'],
+        'name': v['name'],
+        'discount_percent': (v['discountPercent'] as num?)?.toDouble() ?? 0.0,
+        'is_active': v['isActive'] ?? true,
+        'is_point_exchange': v['isPointExchange'] ?? false,
+        'point_cost': (v['pointCost'] as num?)?.toInt() ?? 0,
+        'owner_email': v['ownerEmail'],
+        'created_at': v['createdAt'] ?? DateTime.now().toIso8601String(),
+      });
+      return true;
+    } catch (e) {
+      debugPrint('⚠️ Failed to upsert voucher in Supabase: $e');
+      return false;
+    }
+  }
+
+  static Future<bool> deleteVoucher(String id) async {
+    try {
+      await client.from('vouchers').delete().eq('id', id);
+      return true;
+    } catch (e) {
+      debugPrint('⚠️ Failed to delete voucher from Supabase: $e');
+      return false;
+    }
+  }
+
+  // ==================== REFERRAL SYSTEM ====================
+
+  static Future<String> getOrCreateReferralCode(String email, String name) async {
+    final localRaw = HiveDb.instance.usersBox.get(email);
+    Map<String, dynamic>? userMap;
+    if (localRaw is Map) {
+      userMap = Map<String, dynamic>.from(localRaw);
+      final existing = userMap['referralCode']?.toString() ?? '';
+      if (existing.isNotEmpty) {
+        await upsertUser(userMap);
+        return existing;
+      }
+    }
+
+    final remote = await getUserByEmail(email);
+    if (remote != null && (remote['referralCode']?.toString().isNotEmpty ?? false)) {
+      await HiveDb.instance.usersBox.put(email, remote);
+      return remote['referralCode'].toString();
+    }
+
+    final code = generateReferralCode(name, email);
+    if (userMap != null) {
+      userMap['referralCode'] = code;
+      await HiveDb.instance.usersBox.put(email, userMap);
+      await upsertUser(userMap);
+    }
+    return code;
+  }
+
+  /// Klaim kode referral milik user lain lewat Supabase (100% tembus antar 2 HP berbeda)
+  static Future<Map<String, dynamic>> claimReferralCode({
+    required String code,
+    required String claimerEmail,
+  }) async {
+    final cleanCode = code.trim().toUpperCase();
+    if (cleanCode.isEmpty) {
+      return {'success': false, 'message': 'Masukkan kode referral terlebih dahulu'};
+    }
+
+    try {
+      // 1. Cari pemilik kode referral di Supabase
+      final ownerRes = await client
+          .from('app_users')
+          .select()
+          .eq('referral_code', cleanCode)
+          .maybeSingle();
+
+      if (ownerRes == null) {
+        return {
+          'success': false,
+          'message': 'Kode referral "$cleanCode" tidak ditemukan di sistem.',
+        };
+      }
+
+      final owner = _mapSupabaseUserToLocal(Map<String, dynamic>.from(ownerRes));
+      final ownerEmail = owner['email']?.toString() ?? '';
+      final ownerName = owner['name']?.toString() ?? 'Teman';
+
+      if (ownerEmail == claimerEmail) {
+        return {
+          'success': false,
+          'message': 'Tidak dapat menggunakan kode referral milik sendiri.',
+        };
+      }
+
+      // 2. Cek apakah claimer sudah pernah klaim referral sebelumnya
+      final existingClaim = await client
+          .from('referral_claims')
+          .select()
+          .eq('claimer_email', claimerEmail)
+          .maybeSingle();
+
+      if (existingClaim != null) {
+        return {
+          'success': false,
+          'message': 'Akun Anda sudah pernah menggunakan kode referral sebelumnya.',
+        };
+      }
+
+      // 3. Catat klaim di Supabase
+      final claimId = 'ref_${DateTime.now().millisecondsSinceEpoch}';
+      await client.from('referral_claims').insert({
+        'id': claimId,
+        'referral_code': cleanCode,
+        'owner_email': ownerEmail,
+        'claimer_email': claimerEmail,
+      });
+
+      final nowIso = DateTime.now().toIso8601String();
+      final shortStamp = DateTime.now().millisecondsSinceEpoch.toString().substring(8);
+
+      // 4. Berikan Voucher Diskon 15% untuk Pemakai Kode (HP 2)
+      final claimerVoucher = {
+        'id': 'v_ref_c_$shortStamp',
+        'name': 'PROMO REFERRAL 15% ($cleanCode)',
+        'discountPercent': 15.0,
+        'isActive': true,
+        'isPointExchange': false,
+        'pointCost': 0,
+        'ownerEmail': claimerEmail,
+        'createdAt': nowIso,
+      };
+      await upsertVoucher(claimerVoucher);
+      await HiveDb.instance.vouchersBox.put(claimerVoucher['id'], claimerVoucher);
+
+      final claimerLocal = HiveDb.instance.usersBox.get(claimerEmail);
+      if (claimerLocal is Map) {
+        final cMap = Map<String, dynamic>.from(claimerLocal);
+        cMap['referredBy'] = cleanCode;
+        final redeemed = List<String>.from(cMap['redeemedVouchers'] ?? []);
+        redeemed.add(claimerVoucher['id'].toString());
+        cMap['redeemedVouchers'] = redeemed;
+        await HiveDb.instance.usersBox.put(claimerEmail, cMap);
+        await upsertUser(cMap);
+      }
+
+      // 5. Berikan Reward untuk Pemilik Kode (HP 1): +50 Poin + Voucher 15%
+      final ownerVoucher = {
+        'id': 'v_ref_o_$shortStamp',
+        'name': 'REWARD AJAK TEMAN 15%',
+        'discountPercent': 15.0,
+        'isActive': true,
+        'isPointExchange': false,
+        'pointCost': 0,
+        'ownerEmail': ownerEmail,
+        'createdAt': nowIso,
+      };
+      await upsertVoucher(ownerVoucher);
+      await HiveDb.instance.vouchersBox.put(ownerVoucher['id'], ownerVoucher);
+
+      final ownerRedeemed = List<String>.from(owner['redeemedVouchers'] ?? []);
+      ownerRedeemed.add(ownerVoucher['id'].toString());
+      owner['redeemedVouchers'] = ownerRedeemed;
+      owner['points'] = ((owner['points'] as int?) ?? 0) + 50;
+      await upsertUser(owner);
+      await HiveDb.instance.usersBox.put(ownerEmail, owner);
+
+      return {
+        'success': true,
+        'message':
+            'Berhasil! Kode dari $ownerName valid. Voucher Diskon 15% sudah masuk ke daftar voucher Anda!',
+      };
+    } catch (e) {
+      debugPrint('⚠️ Referral claim error: $e');
+      return {
+        'success': false,
+        'message': 'Gagal memverifikasi kode referral: $e',
+      };
+    }
+  }
+
   // ==================== SEED & SYNC ====================
 
   /// Sinkronisasi otomatis: Jika Supabase masih kosong, upload data dari Hive ke Supabase.
@@ -173,6 +537,49 @@ class SupabaseService {
         if (!HiveDb.instance.ordersBox.containsKey(rOrd.id)) {
           await HiveDb.instance.ordersBox.put(rOrd.id, rOrd);
         }
+      }
+
+      // 4. Sync Complaints (Two-way merge)
+      final remoteComplaints = await getComplaints();
+      final remoteComplaintIds = remoteComplaints.map((c) => c['id'].toString()).toSet();
+      final localComplaints = HiveDb.instance.getComplaints();
+
+      for (final comp in localComplaints) {
+        if (!remoteComplaintIds.contains(comp['id'].toString())) {
+          await upsertComplaint(comp);
+        }
+      }
+
+      for (final rComp in remoteComplaints) {
+        await HiveDb.instance.complaintsBox.put(rComp['id'], rComp);
+      }
+
+      // 5. Sync Users (app_users)
+      final remoteUsers = await getUsers();
+      final remoteUserEmails = remoteUsers.map((u) => u['email'].toString()).toSet();
+      for (final key in HiveDb.instance.usersBox.keys) {
+        final raw = HiveDb.instance.usersBox.get(key);
+        if (raw is Map && raw['email'] != null) {
+          final email = raw['email'].toString();
+          if (!remoteUserEmails.contains(email)) {
+            await upsertUser(Map<String, dynamic>.from(raw));
+          }
+        }
+      }
+      for (final rUser in remoteUsers) {
+        await HiveDb.instance.usersBox.put(rUser['email'], rUser);
+      }
+
+      // 6. Sync Vouchers
+      final remoteVouchers = await getVouchers();
+      final remoteVoucherIds = remoteVouchers.map((v) => v['id'].toString()).toSet();
+      for (final v in HiveDb.instance.getVouchers()) {
+        if (!remoteVoucherIds.contains(v['id'].toString())) {
+          await upsertVoucher(v);
+        }
+      }
+      for (final rV in remoteVouchers) {
+        await HiveDb.instance.vouchersBox.put(rV['id'], rV);
       }
 
       debugPrint('✅ Supabase & Hive sync completed successfully!');

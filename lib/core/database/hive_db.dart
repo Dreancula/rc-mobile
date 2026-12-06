@@ -714,11 +714,19 @@ class HiveDb {
       'isPhoneVerified': false,
       'voucher': 20000,
       'walletBalance': 0.0,
+      'points': 0,
       'pointsBalance': 0,
+      'referralCode': SupabaseService.generateReferralCode(name, email),
       'redeemedVouchers': [],
     };
 
+    final existingRemote = await SupabaseService.getUserByEmail(email);
+    if (existingRemote != null) {
+      return {'success': false, 'message': 'Email sudah terdaftar'};
+    }
+
     await usersBox.put(email, user);
+    await SupabaseService.upsertUser(user);
     return {'success': true, 'message': 'Registrasi berhasil', 'user': user};
   }
 
@@ -726,6 +734,11 @@ class HiveDb {
     required String email,
     required String password,
   }) async {
+    final remoteUser = await SupabaseService.getUserByEmail(email);
+    if (remoteUser != null) {
+      await usersBox.put(email, remoteUser);
+    }
+
     final stored = usersBox.get(email);
     if (stored == null) {
       return {'success': false, 'message': 'Email tidak terdaftar'};
@@ -962,6 +975,7 @@ class HiveDb {
     data['isEmailVerified'] = true;
     data['isPhoneVerified'] = true;
     await usersBox.put(email, data);
+    await SupabaseService.upsertUser(data);
   }
 
   bool isEmailVerified(String email) {
@@ -1321,6 +1335,7 @@ class HiveDb {
   Future<void> addComplaint(Map<String, dynamic> complaint) async {
     final id = complaint['id'] ?? DateTime.now().millisecondsSinceEpoch.toString();
     await complaintsBox.put(id, complaint);
+    SupabaseService.upsertComplaint(complaint);
   }
 
   List<Map<String, dynamic>> getComplaints({String? userEmail}) {
@@ -1346,7 +1361,20 @@ class HiveDb {
     if (raw == null || raw is! Map) return;
     final c = Map<String, dynamic>.from(raw);
     c['status'] = status;
+    if (status == 'resolved' || status == 'rejected') {
+      c['resolvedAt'] = DateTime.now().toIso8601String();
+    }
     await complaintsBox.put(id, c);
+    SupabaseService.upsertComplaint(c);
+  }
+
+  Future<void> updateComplaintAiTriage(String id, Map<String, dynamic> aiTriage) async {
+    final raw = complaintsBox.get(id);
+    if (raw == null || raw is! Map) return;
+    final c = Map<String, dynamic>.from(raw);
+    c['aiTriage'] = aiTriage;
+    await complaintsBox.put(id, c);
+    SupabaseService.upsertComplaint(c);
   }
 
   // ===== RC BALANCE =====
@@ -1401,15 +1429,23 @@ class HiveDb {
 
   Future<void> addVoucher(Map<String, dynamic> voucher) async {
     final id = voucher['id'] ?? DateTime.now().millisecondsSinceEpoch.toString();
+    voucher['id'] = id;
     await vouchersBox.put(id, voucher);
+    SupabaseService.upsertVoucher(voucher);
   }
 
   List<Map<String, dynamic>> getVouchers() {
+    final currentEmail = getUserSession()?['email'] as String?;
     final list = <Map<String, dynamic>>[];
     for (final key in vouchersBox.keys) {
       final raw = vouchersBox.get(key);
       if (raw == null || raw is! Map) continue;
-      list.add(Map<String, dynamic>.from(raw));
+      final v = Map<String, dynamic>.from(raw);
+      final ownerEmail = v['ownerEmail'] as String?;
+      // Tampilkan voucher publik (ownerEmail == null) atau voucher milik user yang login
+      if (ownerEmail == null || ownerEmail.isEmpty || ownerEmail == currentEmail) {
+        list.add(v);
+      }
     }
     list.sort((a, b) => (b['createdAt'] as String).compareTo(a['createdAt'] as String));
     return list;
@@ -1421,10 +1457,12 @@ class HiveDb {
 
   Future<void> updateVoucher(String id, Map<String, dynamic> data) async {
     await vouchersBox.put(id, data);
+    SupabaseService.upsertVoucher(data);
   }
 
   Future<void> deleteVoucher(String id) async {
     await vouchersBox.delete(id);
+    SupabaseService.deleteVoucher(id);
   }
 
   List<String> getRedeemedVoucherIds() {
@@ -1455,6 +1493,7 @@ class HiveDb {
       list.add(voucherId);
       data['redeemedVouchers'] = list;
       await usersBox.put(email, data);
+      SupabaseService.upsertUser(data);
     }
   }
 

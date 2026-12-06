@@ -9,6 +9,7 @@ import '../../../../core/localization/language_provider.dart';
 import '../../../home/presentation/screens/about_us_screen.dart';
 import '../../../../data/indonesia_regions.dart';
 import '../../../../core/services/location_helper.dart';
+import '../../../../core/services/supabase_service.dart';
 import 'otp_verification_screen.dart';
 
 class RegisterScreen extends StatefulWidget {
@@ -33,6 +34,7 @@ class _RegisterScreenState extends State<RegisterScreen> {
   final _confirmPasswordController = TextEditingController();
   final _phoneController = TextEditingController();
   final _addressController = TextEditingController();
+  final _referralController = TextEditingController();
   bool _obscurePassword = true;
   bool _obscureConfirmPassword = true;
   bool _isLoading = false;
@@ -147,6 +149,24 @@ class _RegisterScreenState extends State<RegisterScreen> {
       if (!mounted) return;
 
       final email = (user['email'] as String? ?? _emailController.text).trim();
+      final refCode = _referralController.text.trim();
+      if (refCode.isNotEmpty && email.isNotEmpty) {
+        final refRes = await SupabaseService.claimReferralCode(
+          code: refCode,
+          claimerEmail: email,
+        );
+        if (mounted) {
+          ScaffoldMessenger.of(context).showSnackBar(
+            SnackBar(
+              content: Text(refRes['message']?.toString() ?? ''),
+              backgroundColor:
+                  refRes['success'] == true ? AppColors.success : AppColors.error,
+              behavior: SnackBarBehavior.floating,
+            ),
+          );
+        }
+      }
+      if (!mounted) return;
       if (email.isNotEmpty) {
         await Navigator.push(
           context,
@@ -433,6 +453,15 @@ class _RegisterScreenState extends State<RegisterScreen> {
                 }
                 return null;
               },
+            ),
+            const SizedBox(height: 16),
+
+            // Optional Referral Code
+            _buildInputField(
+              controller: _referralController,
+              hintText: 'Kode Referral Teman (Opsional - Diskon 15%)',
+              prefixIcon: Icons.card_giftcard_outlined,
+              keyboardType: TextInputType.text,
             ),
           ],
         ),

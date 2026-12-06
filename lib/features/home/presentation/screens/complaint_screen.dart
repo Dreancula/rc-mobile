@@ -68,13 +68,19 @@ class _ComplaintScreenState extends State<ComplaintScreen> {
     setState(() => _isSubmitting = true);
 
     Map<String, dynamic>? aiTriage;
+    final order = HiveDb.instance.getOrderById(widget.orderId);
+    final orderedItems =
+        order?.items.map((i) => i.name).join(', ') ?? 'Produk Republik Casual';
+
     if (_photoBytes.isNotEmpty) {
-      try {
-        final prompt = '''
+      final prompt = '''
 Kamu adalah sistem AI Auto-Triage untuk memverifikasi keluhan/retur produk fashion di toko "Republik Casual".
+Produk yang dibeli: "$orderedItems"
 Keluhan pembeli: "$desc"
 
-Analisa foto bukti yang dilampirkan pembeli dan cek apakah kondisi pada foto sesuai dengan keluhan yang ditulis (misal: cacat jahitan, noda, sobek, salah warna/ukuran, atau kemasan rusak).
+Analisa foto bukti yang dilampirkan pembeli:
+1. Cek apakah objek di foto benar merupakan produk fashion ($orderedItems) atau foto acak/tidak relevan (misal foto laptop, ruangan, pemandangan).
+2. Cek apakah terlihat kerusakan sesuai keluhan (cacat jahitan, noda, sobek, salah barang/warna).
 Tulis jawaban dalam bahasa Indonesia yang objektif, singkat, dan TANPA simbol Markdown (** atau *).
 
 Format JSON Output:
@@ -84,11 +90,22 @@ Format JSON Output:
   "summary": "Ringkasan temuan visual pada foto dalam 1-2 kalimat."
 }
 ''';
-        final res = await GeminiAiService.analyzeImageJson(
-          imageBytes: _photoBytes.first,
-          prompt: prompt,
-          mimeType: _photoMimes.first,
-        );
+      try {
+        Map<String, dynamic> res;
+        try {
+          res = await GeminiAiService.analyzeImageJson(
+            imageBytes: _photoBytes.first,
+            prompt: prompt,
+            mimeType: _photoMimes.first,
+          );
+        } catch (_) {
+          await Future.delayed(const Duration(milliseconds: 600));
+          res = await GeminiAiService.analyzeImageJson(
+            imageBytes: _photoBytes.first,
+            prompt: prompt,
+            mimeType: _photoMimes.first,
+          );
+        }
         aiTriage = {
           'recommendation':
               res['recommendation']?.toString() ?? 'Perlu Tinjauan Manual',
@@ -96,8 +113,14 @@ Format JSON Output:
           'summary': res['summary']?.toString() ??
               'Foto telah diperiksa oleh AI.',
         };
-      } catch (_) {
-        aiTriage = null;
+      } catch (e) {
+        debugPrint('AI Auto-Triage Error: $e');
+        aiTriage = {
+          'recommendation': 'Perlu Tinjauan Manual',
+          'confidence': 0,
+          'summary':
+              'Analisa AI tertunda saat pengajuan. Admin dapat klik "Analisa Foto dengan AI" di detail komplain.',
+        };
       }
     } else {
       aiTriage = {

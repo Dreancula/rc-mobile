@@ -1,7 +1,10 @@
 import 'dart:io';
 import 'dart:math';
+import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import '../../../../core/database/hive_db.dart';
+import '../../../../core/services/gemini_ai_service.dart';
+import '../../../../core/services/supabase_service.dart';
 import '../../../../core/theme/app_colors.dart';
 import '../../../../core/theme/app_text_styles.dart';
 import '../../../../core/constants/app_constants.dart';
@@ -30,10 +33,23 @@ class _AdminComplaintScreenState extends State<AdminComplaintScreen> {
     _loadComplaints();
   }
 
-  void _loadComplaints() {
-    setState(() {
-      _complaints = _db.getComplaints();
-    });
+  Future<void> _loadComplaints() async {
+    if (mounted) {
+      setState(() {
+        _complaints = _db.getComplaints();
+      });
+    }
+    final remote = await SupabaseService.getComplaints();
+    if (remote.isNotEmpty) {
+      for (final c in remote) {
+        await _db.complaintsBox.put(c['id'], c);
+      }
+      if (mounted) {
+        setState(() {
+          _complaints = _db.getComplaints();
+        });
+      }
+    }
   }
 
   // ===== GET COMPLAINTS WITH FILTER =====
@@ -137,7 +153,11 @@ class _AdminComplaintScreenState extends State<AdminComplaintScreen> {
                 c['description'] as String? ?? '',
               ),
               const SizedBox(height: AppConstants.spacingM),
-              _buildAiTriageSection(c),
+              _AdminComplaintAiSection(
+                complaint: c,
+                order: order,
+                onUpdated: _loadComplaints,
+              ),
               _buildPhotoSection(c),
               _buildRefundInfo(c),
               const SizedBox(height: AppConstants.spacingM),
@@ -873,18 +893,203 @@ class _AdminComplaintScreenState extends State<AdminComplaintScreen> {
       ),
     );
   }
+}
 
-  Widget _buildAiTriageSection(Map<String, dynamic> c) {
-    final triage = c['aiTriage'];
-    if (triage == null || triage is! Map) return const SizedBox.shrink();
+class _AdminComplaintAiSection extends StatefulWidget {
+  final Map<String, dynamic> complaint;
+  final OrderModel? order;
+  final VoidCallback onUpdated;
 
-    final rec = triage['recommendation']?.toString() ?? 'Perlu Tinjauan Manual';
-    final conf = (triage['confidence'] as num?)?.toInt() ?? 0;
-    final summary = triage['summary']?.toString() ?? '';
+  const _AdminComplaintAiSection({
+    required this.complaint,
+    required this.order,
+    required this.onUpdated,
+  });
+
+  @override
+  State<_AdminComplaintAiSection> createState() =>
+      _AdminComplaintAiSectionState();
+}
+
+class _AdminComplaintAiSectionState extends State<_AdminComplaintAiSection> {
+  bool _isAnalyzing = false;
+  String? _errorMsg;
+  late Map<String, dynamic>? _triage;
+
+  @override
+  void initState() {
+    super.initState();
+    final raw = widget.complaint['aiTriage'];
+    _triage = raw is Map ? Map<String, dynamic>.from(raw) : null;
+  }
+
+  Future<void> _runAiAnalysis() async {
+    final photos = (widget.complaint['photos'] as List?)
+            ?.map((e) => e.toString())
+            .toList() ??
+        [];
+    if (photos.isEmpty || kIsWeb) {
+      setState(() {
+        _errorMsg = photos.isEmpty
+            ? 'Tidak ada foto bukti yang dilampirkan.'
+            : 'Foto lokal dari HP hanya dapat dibaca dari perangkat pengirim.';
+      });
+      return;
+    }
+
+    final file = File(photos.first);
+    if (!await file.exists()) {
+      setState(() {
+        _errorMsg =
+            'File foto lokal tidak ditemukan di perangkat ini.';
+      });
+      return;
+    }
+
+    setState(() {
+      _isAnalyzing = true;
+      _errorMsg = null;
+    });
+
+    try {
+      final bytes = await file.readAsBytes();
+      final isPng = photos.first.toLowerCase().endsWith('.png');
+      final desc = widget.complaint['description']?.toString() ?? '';
+      final orderedItems =
+          widget.order?.items.map((i) => i.name).join(', ') ??
+              'Produk Republik Casual';
+
+      final prompt = '''
+Kamu adalah sistem AI Auto-Triage untuk memverifikasi keluhan/retur produk fashion di toko "Republik Casual".
+Produk yang dibeli: "$orderedItems"
+Keluhan pembeli: "$desc"
+
+Analisa foto bukti yang dilampirkan pembeli:
+1. Cek apakah objek di foto benar merupakan produk fashion ($orderedItems) atau foto acak/tidak relevan.
+2. Cek apakah terlihat kerusakan sesuai keluhan (cacat jahitan, noda, sobek, salah barang/warna).
+Tulis jawaban dalam bahasa Indonesia yang objektif, singkat, dan TANPA simbol Markdown (** atau *).
+
+Format JSON Output:
+{
+  "recommendation": "Layak Disetujui" | "Perlu Tinjauan Manual" | "Kurang Bukti",
+  "confidence": 85,
+  "summary": "Ringkasan temuan visual pada foto dalam 1-2 kalimat."
+}
+''';
+
+      final res = await GeminiAiService.analyzeImageJson(
+        imageBytes: bytes,
+        prompt: prompt,
+        mimeType: isPng ? 'image/png' : 'image/jpeg',
+      );
+
+      final newTriage = {
+        'recommendation':
+            res['recommendation']?.toString() ?? 'Perlu Tinjauan Manual',
+        'confidence': (res['confidence'] as num?)?.toInt() ?? 75,
+        'summary':
+            res['summary']?.toString() ?? 'Foto telah diperiksa oleh AI.',
+      };
+
+      final id = widget.complaint['id']?.toString() ?? '';
+      await HiveDb.instance.updateComplaintAiTriage(id, newTriage);
+
+      if (!mounted) return;
+      setState(() {
+        _triage = newTriage;
+        _isAnalyzing = false;
+      });
+      widget.onUpdated();
+    } catch (e) {
+      if (!mounted) return;
+      setState(() {
+        _isAnalyzing = false;
+        _errorMsg = 'Gagal menganalisa foto: $e';
+      });
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    if (_triage == null) {
+      return Container(
+        width: double.infinity,
+        margin: const EdgeInsets.only(bottom: AppConstants.spacingM),
+        padding: const EdgeInsets.all(14),
+        decoration: BoxDecoration(
+          color: AppColors.lightGrey.withValues(alpha: 0.6),
+          borderRadius: BorderRadius.circular(AppConstants.radiusM),
+          border: Border.all(color: AppColors.borderGrey),
+        ),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            const Row(
+              children: [
+                Icon(Icons.auto_awesome, size: 16, color: AppColors.pitchBlack),
+                SizedBox(width: 6),
+                Text(
+                  'AI Auto-Triage belum dijalankan',
+                  style: TextStyle(
+                    fontSize: 12.5,
+                    fontWeight: FontWeight.w700,
+                    color: AppColors.pitchBlack,
+                  ),
+                ),
+              ],
+            ),
+            if (_errorMsg != null) ...[
+              const SizedBox(height: 6),
+              Text(
+                _errorMsg!,
+                style: const TextStyle(fontSize: 11.5, color: AppColors.error),
+              ),
+            ],
+            const SizedBox(height: 10),
+            SizedBox(
+              width: double.infinity,
+              child: ElevatedButton.icon(
+                onPressed: _isAnalyzing ? null : _runAiAnalysis,
+                style: ElevatedButton.styleFrom(
+                  backgroundColor: AppColors.pitchBlack,
+                  foregroundColor: AppColors.pureWhite,
+                  shape: RoundedRectangleBorder(
+                    borderRadius: BorderRadius.circular(8),
+                  ),
+                  elevation: 0,
+                ),
+                icon: _isAnalyzing
+                    ? const SizedBox(
+                        width: 15,
+                        height: 15,
+                        child: CircularProgressIndicator(
+                          strokeWidth: 2,
+                          color: Colors.white,
+                        ),
+                      )
+                    : const Icon(Icons.auto_awesome, size: 16),
+                label: Text(
+                  _isAnalyzing ? 'Menganalisa...' : 'Analisa Foto dengan AI',
+                  style: const TextStyle(
+                    fontSize: 12.5,
+                    fontWeight: FontWeight.w600,
+                  ),
+                ),
+              ),
+            ),
+          ],
+        ),
+      );
+    }
+
+    final rec = _triage!['recommendation']?.toString() ?? 'Perlu Tinjauan Manual';
+    final conf = (_triage!['confidence'] as num?)?.toInt() ?? 0;
+    final summary = _triage!['summary']?.toString() ?? '';
 
     Color badgeColor;
     IconData badgeIcon;
-    if (rec.toLowerCase().contains('layak') || rec.toLowerCase().contains('setuju')) {
+    if (rec.toLowerCase().contains('layak') ||
+        rec.toLowerCase().contains('setuju')) {
       badgeColor = const Color(0xFF16A34A);
       badgeIcon = Icons.verified_rounded;
     } else if (rec.toLowerCase().contains('kurang')) {
