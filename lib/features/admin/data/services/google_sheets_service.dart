@@ -172,11 +172,28 @@ class GoogleSheetsService {
     };
 
     try {
-      final response = await http.post(
+      var response = await http.post(
         Uri.parse(cleanUrl),
         headers: {'Content-Type': 'text/plain'},
         body: jsonEncode(payload),
       );
+
+      // Google Apps Script web app biasanya mengembalikan 302 redirect
+      // setelah POST. Respons JSON sebenarnya ada di URL redirect (GET).
+      if (response.statusCode == 301 ||
+          response.statusCode == 302 ||
+          response.statusCode == 303 ||
+          response.statusCode == 307 ||
+          response.statusCode == 308) {
+        final location = response.headers['location'];
+        if (location != null && location.isNotEmpty) {
+          final redirectUri = Uri.parse(location);
+          final resolved = redirectUri.hasScheme
+              ? redirectUri
+              : Uri.parse(cleanUrl).resolveUri(redirectUri);
+          response = await http.get(resolved);
+        }
+      }
 
       if (response.statusCode >= 200 && response.statusCode < 300) {
         try {
