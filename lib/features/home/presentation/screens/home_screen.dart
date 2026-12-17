@@ -1,7 +1,10 @@
+import 'dart:async';
+
 import 'package:flutter/material.dart';
 import 'package:provider/provider.dart';
 import '../../../../core/database/hive_db.dart';
 import '../../../../core/services/notification_service.dart';
+import '../../../../core/services/supabase_service.dart';
 import '../../../../core/theme/app_colors.dart';
 import '../../../../core/theme/app_text_styles.dart';
 import '../../../../core/constants/app_constants.dart';
@@ -46,6 +49,7 @@ class _HomeScreenState extends State<HomeScreen> {
   final List<ProductModel> _favoriteProducts = [];
   final CartRepository _cartRepository = CartRepository();
   int _cartItemCount = 0;
+  Timer? _autoRefreshTimer;
 
   static const Map<String, IconData> _iconPathMap = {
     'tshirt': Icons.checkroom_outlined,
@@ -78,6 +82,29 @@ class _HomeScreenState extends State<HomeScreen> {
     super.initState();
     _loadProducts();
     _updateCartCount();
+    _refreshFromRemote();
+    _autoRefreshTimer = Timer.periodic(const Duration(seconds: 10), (_) {
+      _refreshFromRemote(silent: true);
+    });
+  }
+
+  @override
+  void dispose() {
+    _autoRefreshTimer?.cancel();
+    super.dispose();
+  }
+
+  Future<void> _refreshFromRemote({bool silent = false}) async {
+    try {
+      await SupabaseService.syncProductsFromRemote();
+      await SupabaseService.syncNotificationsForActiveUser();
+      if (!mounted) return;
+      _loadProducts();
+      _updateCartCount();
+      await NotificationService().refresh();
+    } catch (_) {
+      // Keep local data if offline.
+    }
   }
 
   void _loadProducts() {
@@ -195,7 +222,7 @@ class _HomeScreenState extends State<HomeScreen> {
               child: RefreshIndicator(
                 color: AppColors.pitchBlack,
                 onRefresh: () async {
-                  await Future.delayed(const Duration(milliseconds: 500));
+                  await _refreshFromRemote();
                   _loadProducts();
                   _updateCartCount();
                 },

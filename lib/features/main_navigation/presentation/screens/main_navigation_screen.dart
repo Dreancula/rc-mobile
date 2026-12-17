@@ -9,6 +9,7 @@ import '../../../../core/localization/translations.dart';
 import '../../../../core/localization/language_provider.dart';
 import '../../../../data/indonesia_regions.dart';
 import '../../../../core/services/location_helper.dart';
+import '../../../../core/services/notification_service.dart';
 import '../../../home/data/repositories/cart_repository.dart';
 import '../../../home/data/repositories/order_repository.dart';
 import '../../../home/domain/models/order_model.dart';
@@ -146,7 +147,11 @@ class _MainNavigationScreenState extends State<MainNavigationScreen> {
   }
 
   void _handleLogout() async {
+    await HiveDb.instance.clearUserScopedCachesOnLogout();
     await HiveDb.instance.clearUserSession();
+    CartRepository().reset();
+    OrderRepository().reset();
+    NotificationService().reset();
     widget.onLogout?.call();
   }
 

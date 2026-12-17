@@ -167,8 +167,10 @@ class HiveDb {
 
     await _seedAdminUser();
     await _seedCategories();
-    await _seedProducts();
-    await _seedDemoData();
+    // Products are sourced from Supabase (Hive is cache only).
+    // await _seedProducts();
+    // Demo data disabled to avoid leaking/sample data on real installs.
+    // await _seedDemoData();
   }
 
   Future<void> _checkAndMigrate() async {
@@ -811,7 +813,28 @@ class HiveDb {
   }
 
   Future<void> clearUserSession() async {
+    // Clear auth/session only here. Data cache clearing is handled explicitly
+    // by logout flow to avoid wiping shared catalogs unintentionally.
     await _authBox!.clear();
+  }
+
+  /// Clear user-scoped local caches on logout to prevent cross-account leakage.
+  Future<void> clearUserScopedCachesOnLogout() async {
+    try {
+      await cartBox.clear();
+    } catch (_) {}
+    try {
+      await notificationsBox.clear();
+    } catch (_) {}
+    // Reset product favorite flags (favorites were stored globally on product records).
+    try {
+      for (final key in productsBox.keys) {
+        final p = productsBox.get(key);
+        if (p is ProductModel && p.isFavorite) {
+          await productsBox.put(key, p.copyWith(isFavorite: false));
+        }
+      }
+    } catch (_) {}
   }
 
   String? getAvatarPath() {
@@ -1036,12 +1059,16 @@ class HiveDb {
 
   Future<void> saveProduct(ProductModel product) async {
     await productsBox.put(product.id, product);
-    SupabaseService.upsertProduct(product);
+    try {
+      await SupabaseService.upsertProduct(product);
+    } catch (_) {}
   }
 
   Future<void> deleteProduct(String id) async {
     await productsBox.delete(id);
-    SupabaseService.deleteProduct(id);
+    try {
+      await SupabaseService.deleteProduct(id);
+    } catch (_) {}
   }
 
   Future<void> toggleProductActive(String id) async {
@@ -1049,7 +1076,9 @@ class HiveDb {
     if (product != null) {
       final updated = product.copyWith(isActive: !product.isActive);
       await productsBox.put(id, updated);
-      SupabaseService.upsertProduct(updated);
+      try {
+        await SupabaseService.upsertProduct(updated);
+      } catch (_) {}
     }
   }
 
@@ -1188,6 +1217,9 @@ class HiveDb {
 
   Future<void> sendMessage(ChatMessageModel msg) async {
     await messagesBox.put(msg.id, msg.toMap());
+    try {
+      await SupabaseService.upsertMessage(msg);
+    } catch (_) {}
   }
 
   Future<void> markMessagesRead(String userEmail) async {
@@ -1609,7 +1641,10 @@ class HiveDb {
 
   Future<void> saveNotification(NotificationModel notif) async {
     await notificationsBox.put(notif.id, notif.toMap());
-    SupabaseService.upsertNotification(notif);
+    // Fire-and-forget remote upsert but don't crash local flow on network issues.
+    try {
+      await SupabaseService.upsertNotification(notif);
+    } catch (_) {}
   }
 
   List<NotificationModel> getNotifications() {
@@ -1623,17 +1658,53 @@ class HiveDb {
     return list;
   }
 
+  bool _notificationMatchesRecipient(
+    Map raw, {
+    String? recipient,
+    String? email,
+    String? userId,
+  }) {
+    final r = raw['recipient'] as String? ?? '';
+    if (recipient == null && email == null && userId == null) return true;
+    if (recipient == 'admin') {
+      return r == 'admin' || r == 'both';
+    }
+    if (recipient == 'user') {
+      if (r == 'both' || r == 'user') return true; // legacy compat
+      if (email != null && email.isNotEmpty && r == email) return true;
+      if (userId != null && userId.isNotEmpty && r == userId) return true;
+      return false;
+    }
+    if (recipient != null) {
+      return r == recipient || r == 'both';
+    }
+    // No role passed, match by identity.
+    if (email != null && email.isNotEmpty && r == email) return true;
+    if (userId != null && userId.isNotEmpty && r == userId) return true;
+    return false;
+  }
+
   int getUnreadNotificationCount({String? recipient}) {
     int count = 0;
     for (final key in notificationsBox.keys) {
       final raw = notificationsBox.get(key);
       if (raw == null || raw is! Map) continue;
       if (raw['isRead'] == true) continue;
-      if (recipient != null) {
-        final r = raw['recipient'] as String? ?? '';
-        if (r != recipient && r != 'both') continue;
-      }
+      if (!_notificationMatchesRecipient(raw, recipient: recipient)) continue;
       count++;
+    }
+    return count;
+  }
+
+  int getUnreadNotificationCountForUser({String? email, String? userId}) {
+    int count = 0;
+    for (final key in notificationsBox.keys) {
+      final raw = notificationsBox.get(key);
+      if (raw == null || raw is! Map) continue;
+      if (raw['isRead'] == true) continue;
+      if (_notificationMatchesRecipient(raw, recipient: 'user', email: email, userId: userId)) {
+        count++;
+      }
     }
     return count;
   }
@@ -1644,21 +1715,40 @@ class HiveDb {
     final data = Map<String, dynamic>.from(raw);
     data['isRead'] = true;
     await notificationsBox.put(id, data);
-    SupabaseService.upsertNotification(NotificationModel.fromMap(data));
+    try {
+      await SupabaseService.upsertNotification(NotificationModel.fromMap(data));
+    } catch (_) {}
   }
 
-  Future<void> markAllNotificationsAsRead() async {
+  Future<void> markAllNotificationsAsRead({
+    String? recipient,
+    String? email,
+    String? userId,
+  }) async {
     for (final key in notificationsBox.keys) {
       final raw = notificationsBox.get(key);
       if (raw == null || raw is! Map) continue;
+      if (!_notificationMatchesRecipient(raw,
+          recipient: recipient, email: email, userId: userId)) {
+        continue;
+      }
       final data = Map<String, dynamic>.from(raw);
+      if (data['isRead'] == true) continue;
       data['isRead'] = true;
       await notificationsBox.put(key, data);
+      // Best-effort sync for scoped reads.
+      try {
+        await SupabaseService.upsertNotification(NotificationModel.fromMap(data));
+      } catch (_) {}
     }
   }
 
   Future<void> deleteNotification(String id) async {
     await notificationsBox.delete(id);
+  }
+
+  Future<void> clearNotifications() async {
+    await notificationsBox.clear();
   }
 
   void _updateProductRating(String productId) {

@@ -1,7 +1,10 @@
+import 'dart:async';
+
 import 'package:flutter/material.dart';
 import 'package:image_picker/image_picker.dart';
 import 'package:mobile_scanner/mobile_scanner.dart';
 import '../../../../core/database/hive_db.dart';
+import '../../../../core/services/supabase_service.dart';
 import '../../../../core/theme/app_colors.dart';
 import '../../../../core/theme/app_text_styles.dart';
 import '../../../../core/widgets/product_image.dart';
@@ -27,6 +30,7 @@ class _HistoryScreenState extends State<HistoryScreen>
   final OrderRepository _orderRepo = OrderRepository();
   final HiveDb _db = HiveDb.instance;
   late TabController _tabController;
+  Timer? _autoRefreshTimer;
 
   int _selectedIndex = 0;
 
@@ -39,10 +43,23 @@ class _HistoryScreenState extends State<HistoryScreen>
         setState(() => _selectedIndex = _tabController.index);
       }
     });
+    _refreshOrders();
+    _autoRefreshTimer = Timer.periodic(const Duration(seconds: 10), (_) {
+      _refreshOrders(silent: true);
+    });
+  }
+
+  Future<void> _refreshOrders({bool silent = false}) async {
+    try {
+      await SupabaseService.syncOrdersFromRemote();
+      _orderRepo.reload();
+    } catch (_) {}
+    if (mounted) setState(() {});
   }
 
   @override
   void dispose() {
+    _autoRefreshTimer?.cancel();
     _tabController.dispose();
     super.dispose();
   }
@@ -256,7 +273,13 @@ class _HistoryScreenState extends State<HistoryScreen>
       body: Column(
         children: [
           _buildTabBar(),
-          Expanded(child: _buildOrdersList()),
+          Expanded(
+            child: RefreshIndicator(
+              color: AppColors.pitchBlack,
+              onRefresh: _refreshOrders,
+              child: _buildOrdersList(),
+            ),
+          ),
         ],
       ),
     );

@@ -1,9 +1,19 @@
+import 'dart:async';
+import 'dart:typed_data';
+
 import 'package:flutter/material.dart';
 import 'package:image_picker/image_picker.dart';
 import 'package:rc_mobile_v2/core/database/hive_db.dart';
+import 'package:rc_mobile_v2/core/services/supabase_service.dart';
 import 'package:rc_mobile_v2/core/theme/app_colors.dart';
 import 'package:rc_mobile_v2/core/widgets/product_image.dart';
 import 'package:rc_mobile_v2/features/home/domain/models/product_model.dart';
+
+class _PickedImage {
+  final Uint8List bytes;
+  final String name;
+  const _PickedImage({required this.bytes, required this.name});
+}
 
 class AdminProductScreen extends StatefulWidget {
   final HiveDb db;
@@ -17,11 +27,27 @@ class _AdminProductScreenState extends State<AdminProductScreen> {
   late HiveDb _db;
   String _filterCategory = 'Semua';
   String _searchQuery = '';
+  Timer? _autoRefreshTimer;
 
   @override
   void initState() {
     super.initState();
     _db = widget.db;
+    _sync();
+    _autoRefreshTimer = Timer.periodic(const Duration(seconds: 10), (_) => _sync());
+  }
+
+  @override
+  void dispose() {
+    _autoRefreshTimer?.cancel();
+    super.dispose();
+  }
+
+  Future<void> _sync() async {
+    try {
+      await SupabaseService.syncProductsFromRemote();
+    } catch (_) {}
+    if (mounted) setState(() {});
   }
 
   List<ProductModel> get _products {
@@ -127,7 +153,7 @@ class _AdminProductScreenState extends State<AdminProductScreen> {
                   )
                 : RefreshIndicator(
                     color: AppColors.pitchBlack,
-                    onRefresh: () async => setState(() {}),
+                    onRefresh: _sync,
                     child: ListView.builder(
                       padding: const EdgeInsets.all(16),
                       itemCount: _products.length,
@@ -185,7 +211,13 @@ class _AdminProductScreenState extends State<AdminProductScreen> {
                 children: [
                   Switch(
                     value: product.isActive,
-                    onChanged: (_) { _db.toggleProductActive(product.id); setState(() {}); },
+                    onChanged: (_) async {
+                      await _db.toggleProductActive(product.id);
+                      await SupabaseService.upsertProduct(
+                        _db.getProductById(product.id) ?? product.copyWith(isActive: !product.isActive),
+                      );
+                      if (mounted) setState(() {});
+                    },
                     activeTrackColor: AppColors.pitchBlack,
                     inactiveThumbColor: AppColors.softGrey,
                   ),
@@ -228,10 +260,12 @@ class _ProductFormSheetState extends State<_ProductFormSheet> {
   late List<TextEditingController> _sizeStockCtrls;
   late List<String> _sizeLabels;
   late String _category;
-  late List<String> _images;
+  late List<String> _images; // existing URLs/assets (or legacy local paths)
+  final List<_PickedImage> _newImages = []; // newly picked images (web+mobile safe)
   bool _isSaving = false;
 
   bool get _isEditing => widget.product != null;
+  int get _totalImageCount => _images.length + _newImages.length;
 
   @override
   void initState() {
@@ -261,7 +295,7 @@ class _ProductFormSheetState extends State<_ProductFormSheet> {
   }
 
   Future<void> _pickImage() async {
-    if (_images.length >= 5) {
+    if (_totalImageCount >= 5) {
       if (mounted) {
         ScaffoldMessenger.of(context).showSnackBar(const SnackBar(
           content: Text('Maksimal 5 foto'),
@@ -273,7 +307,10 @@ class _ProductFormSheetState extends State<_ProductFormSheet> {
     try {
       if (!mounted) return;
       final picked = await ImagePicker().pickImage(source: ImageSource.gallery, imageQuality: 85);
-      if (picked != null && mounted) setState(() => _images.add(picked.path));
+      if (picked != null && mounted) {
+        final bytes = await picked.readAsBytes();
+        setState(() => _newImages.add(_PickedImage(bytes: bytes, name: picked.name)));
+      }
     } catch (e) {
       if (mounted) {
         ScaffoldMessenger.of(context).showSnackBar(SnackBar(
@@ -288,25 +325,79 @@ class _ProductFormSheetState extends State<_ProductFormSheet> {
     if (!_formKey.currentState!.validate()) return;
     if (_category.isEmpty) { ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text('Pilih kategori'))); return; }
     setState(() => _isSaving = true);
-    final stockPerSize = <String, int>{};
-    for (int i = 0; i < _sizeLabels.length; i++) {
-      stockPerSize[_sizeLabels[i]] = int.parse(_sizeStockCtrls[i].text.trim());
+
+    try {
+      final stockPerSize = <String, int>{};
+      for (int i = 0; i < _sizeLabels.length; i++) {
+        stockPerSize[_sizeLabels[i]] = int.parse(_sizeStockCtrls[i].text.trim());
+      }
+
+      // Upload images to Supabase Storage so other devices can see them.
+      final resolvedImages = <String>[];
+      var uploadFailed = false;
+
+      // Existing images (remote URLs / assets / legacy local paths)
+      for (final img in _images) {
+        final isRemote = img.startsWith('http://') || img.startsWith('https://');
+        final isAsset = img.startsWith('assets/');
+        if (isRemote || isAsset) {
+          resolvedImages.add(img);
+          continue;
+        }
+        // Legacy local path (can't be read on web). Keep as-is; admin should re-pick.
+        uploadFailed = true;
+        resolvedImages.add(img);
+      }
+
+      // Newly picked images (bytes) - cross-platform upload
+      for (final picked in _newImages) {
+        final uploaded = await SupabaseService.uploadProductImageBytes(
+          picked.bytes,
+          fileNameHint: picked.name,
+        );
+        if (uploaded == null) {
+          uploadFailed = true;
+        } else {
+          resolvedImages.add(uploaded);
+        }
+      }
+
+      final product = ProductModel(
+        id: _isEditing ? widget.product!.id : DateTime.now().millisecondsSinceEpoch.toString(),
+        name: _nameCtrl.text.trim(),
+        price: double.parse(_priceCtrl.text.trim()),
+        images: resolvedImages,
+        category: _category,
+        description: _descCtrl.text.trim(),
+        stockPerSize: stockPerSize,
+        availableSizes: List.from(_sizeLabels),
+        weight: double.parse(_weightCtrl.text.trim()),
+        isActive: widget.product?.isActive ?? true,
+      );
+      await _db.saveProduct(product);
+      // Best-effort immediate sync confirmation (saveProduct already upserts).
+      await SupabaseService.upsertProduct(product);
+      widget.onSaved();
+      if (mounted) {
+        if (uploadFailed) {
+          ScaffoldMessenger.of(context).showSnackBar(
+            const SnackBar(
+              content: Text('Produk tersimpan, tapi sebagian foto gagal upload ke server. Cek bucket Supabase "product-images".'),
+              backgroundColor: AppColors.error,
+            ),
+          );
+        }
+        Navigator.pop(context);
+      }
+    } catch (e) {
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(content: Text('Gagal menyimpan produk: $e'), backgroundColor: AppColors.error),
+        );
+      }
+    } finally {
+      if (mounted) setState(() => _isSaving = false);
     }
-    final product = ProductModel(
-      id: _isEditing ? widget.product!.id : DateTime.now().millisecondsSinceEpoch.toString(),
-      name: _nameCtrl.text.trim(),
-      price: double.parse(_priceCtrl.text.trim()),
-      images: List.from(_images),
-      category: _category,
-      description: _descCtrl.text.trim(),
-      stockPerSize: stockPerSize,
-      availableSizes: List.from(_sizeLabels),
-      weight: double.parse(_weightCtrl.text.trim()),
-      isActive: widget.product?.isActive ?? true,
-    );
-    await _db.saveProduct(product);
-    widget.onSaved();
-    if (mounted) Navigator.pop(context);
   }
 
   @override
@@ -415,7 +506,12 @@ class _ProductFormSheetState extends State<_ProductFormSheet> {
                       SizedBox(
                         width: double.infinity, height: 50,
                         child: OutlinedButton(
-                          onPressed: () { _db.deleteProduct(widget.product!.id); widget.onSaved(); Navigator.pop(context); },
+                          onPressed: () async {
+                            await _db.deleteProduct(widget.product!.id);
+                            await SupabaseService.deleteProduct(widget.product!.id);
+                            widget.onSaved();
+                            if (context.mounted) Navigator.pop(context);
+                          },
                           style: OutlinedButton.styleFrom(foregroundColor: AppColors.error, side: const BorderSide(color: AppColors.error), shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(14))),
                           child: const Text('Hapus Produk', style: TextStyle(fontSize: 15, fontWeight: FontWeight.w600)),
                         ),
@@ -443,8 +539,7 @@ class _ProductFormSheetState extends State<_ProductFormSheet> {
 
   Widget _buildImagePicker() {
     final crossAxisCount = 3;
-    final totalSlots = (_images.length < 5 ? _images.length + 1 : _images.length);
-    final itemCount = totalSlots;
+    final itemCount = (_totalImageCount < 5 ? _totalImageCount + 1 : _totalImageCount);
     return GridView(
       shrinkWrap: true,
       physics: const NeverScrollableScrollPhysics(),
@@ -455,18 +550,28 @@ class _ProductFormSheetState extends State<_ProductFormSheet> {
         childAspectRatio: 1,
       ),
       children: List.generate(itemCount, (index) {
-        if (index < _images.length) {
-          final imgPath = _images[index];
+        if (index < _totalImageCount) {
+          final isExisting = index < _images.length;
+          final imgPath = isExisting ? _images[index] : null;
+          final picked = !isExisting ? _newImages[index - _images.length] : null;
           return Stack(
             children: [
               ClipRRect(
                 borderRadius: BorderRadius.circular(12),
-                child: ProductImage(imageUrl: imgPath, fit: BoxFit.cover, width: double.infinity, height: double.infinity),
+                child: picked != null
+                    ? Image.memory(picked.bytes, fit: BoxFit.cover, width: double.infinity, height: double.infinity)
+                    : ProductImage(imageUrl: imgPath ?? '', fit: BoxFit.cover, width: double.infinity, height: double.infinity),
               ),
               Positioned(
                 top: 4, right: 4,
                 child: GestureDetector(
-                  onTap: () => setState(() => _images.removeAt(index)),
+                  onTap: () => setState(() {
+                    if (isExisting) {
+                      _images.removeAt(index);
+                    } else {
+                      _newImages.removeAt(index - _images.length);
+                    }
+                  }),
                   child: Container(
                     padding: const EdgeInsets.all(4),
                     decoration: BoxDecoration(color: AppColors.pitchBlack.withValues(alpha: 0.6), shape: BoxShape.circle),

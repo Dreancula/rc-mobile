@@ -1,10 +1,11 @@
-import 'package:flutter/foundation.dart';
+﻿import 'package:flutter/foundation.dart';
 import 'package:supabase_flutter/supabase_flutter.dart';
 import '../database/hive_db.dart';
 import '../models/notification_model.dart';
 import '../../features/home/domain/models/category_model.dart';
 import '../../features/home/domain/models/product_model.dart';
 import '../../features/home/domain/models/order_model.dart';
+import '../../features/home/domain/models/chat_message_model.dart';
 
 class SupabaseService {
   static const String supabaseUrl = 'https://auyclavwhmlpwbixgrrs.supabase.co';
@@ -18,9 +19,9 @@ class SupabaseService {
         url: supabaseUrl,
         anonKey: supabaseAnonKey,
       );
-      debugPrint('✅ Supabase initialized successfully!');
+      debugPrint('âœ… Supabase initialized successfully!');
     } catch (e) {
-      debugPrint('⚠️ Error initializing Supabase: $e');
+      debugPrint('âš ï¸ Error initializing Supabase: $e');
     }
   }
 
@@ -40,7 +41,7 @@ class SupabaseService {
           .map((item) => CategoryModel.fromMap(item as Map<String, dynamic>))
           .toList();
     } catch (e) {
-      debugPrint('⚠️ Failed to fetch categories from Supabase: $e');
+      debugPrint('âš ï¸ Failed to fetch categories from Supabase: $e');
       return [];
     }
   }
@@ -59,9 +60,74 @@ class SupabaseService {
           .map((item) => ProductModel.fromMap(item as Map<String, dynamic>))
           .toList();
     } catch (e) {
-      debugPrint('⚠️ Failed to fetch products from Supabase: $e');
+      debugPrint('?? Failed to fetch products from Supabase: $e');
       return [];
     }
+  }
+
+  /// Fetch all products (including inactive) from Supabase.
+  static Future<List<ProductModel>> getAllProducts() async {
+    try {
+      final response = await client
+          .from('products')
+          .select()
+          .order('name', ascending: true);
+      return (response as List)
+          .map((item) => ProductModel.fromMap(item as Map<String, dynamic>))
+          .toList();
+    } catch (e) {
+      debugPrint('?? Failed to fetch all products from Supabase: $e');
+      return [];
+    }
+  }
+
+  /// Upload a product image (bytes) to Supabase Storage and return a public URL.
+  /// Works on web, mobile, and desktop.
+  static Future<String?> uploadProductImageBytes(
+    Uint8List bytes, {
+    String? fileNameHint,
+  }) async {
+    try {
+      final hint = (fileNameHint ?? '').toLowerCase();
+      final ext = hint.contains('.') ? hint.split('.').last : 'jpg';
+      final safeExt = (ext.isNotEmpty && ext.length <= 5) ? ext : 'jpg';
+      final contentType = switch (safeExt) {
+        'jpg' || 'jpeg' => 'image/jpeg',
+        'png' => 'image/png',
+        'webp' => 'image/webp',
+        'gif' => 'image/gif',
+        _ => 'image/jpeg',
+      };
+      final fileName =
+          'products/${DateTime.now().millisecondsSinceEpoch}_${bytes.length}.$safeExt';
+      await client.storage.from('product-images').uploadBinary(
+            fileName,
+            bytes,
+            fileOptions: FileOptions(
+              upsert: true,
+              contentType: contentType,
+            ),
+          );
+      final publicUrl =
+          client.storage.from('product-images').getPublicUrl(fileName);
+      return publicUrl;
+    } catch (e) {
+      debugPrint('?? Failed to upload product image bytes: $e');
+      return null;
+    }
+  }
+
+  /// Backward-compatible wrapper. Prefer uploadProductImageBytes.
+  static Future<String?> uploadProductImage(String localPath, {Uint8List? bytes}) async {
+    if (localPath.startsWith('http://') || localPath.startsWith('https://')) {
+      return localPath;
+    }
+    if (localPath.startsWith('assets/')) return localPath;
+    if (bytes != null) {
+      return uploadProductImageBytes(bytes, fileNameHint: localPath);
+    }
+    // No bytes provided; cannot safely read local path on web.
+    return null;
   }
 
   /// Insert or update product to Supabase
@@ -70,7 +136,7 @@ class SupabaseService {
       await client.from('products').upsert(product.toSupabaseMap());
       return true;
     } catch (e) {
-      debugPrint('⚠️ Failed to upsert product in Supabase: $e');
+      debugPrint('⚠️ Failed to upsert product in Supabase: ');
       return false;
     }
   }
@@ -81,7 +147,7 @@ class SupabaseService {
       await client.from('products').delete().eq('id', productId);
       return true;
     } catch (e) {
-      debugPrint('⚠️ Failed to delete product from Supabase: $e');
+      debugPrint('âš ï¸ Failed to delete product from Supabase: $e');
       return false;
     }
   }
@@ -99,7 +165,7 @@ class SupabaseService {
           .map((e) => OrderModel.fromMap(Map<String, dynamic>.from(e as Map)))
           .toList();
     } catch (e) {
-      debugPrint('⚠️ Failed to fetch orders from Supabase: $e');
+      debugPrint('âš ï¸ Failed to fetch orders from Supabase: $e');
       return [];
     }
   }
@@ -110,7 +176,7 @@ class SupabaseService {
       await client.from('orders').upsert(order.toSupabaseMap());
       return true;
     } catch (e) {
-      debugPrint('⚠️ Failed to upsert order in Supabase: $e');
+      debugPrint('âš ï¸ Failed to upsert order in Supabase: $e');
       return false;
     }
   }
@@ -143,7 +209,7 @@ class SupabaseService {
         };
       }).toList();
     } catch (e) {
-      debugPrint('⚠️ Failed to fetch complaints from Supabase: $e');
+      debugPrint('âš ï¸ Failed to fetch complaints from Supabase: $e');
       return [];
     }
   }
@@ -168,7 +234,7 @@ class SupabaseService {
       });
       return true;
     } catch (e) {
-      debugPrint('⚠️ Failed to upsert complaint in Supabase: $e');
+      debugPrint('âš ï¸ Failed to upsert complaint in Supabase: $e');
       return false;
     }
   }
@@ -219,7 +285,7 @@ class SupabaseService {
           .map((e) => _mapSupabaseUserToLocal(Map<String, dynamic>.from(e as Map)))
           .toList();
     } catch (e) {
-      debugPrint('⚠️ Failed to fetch users from Supabase: $e');
+      debugPrint('âš ï¸ Failed to fetch users from Supabase: $e');
       return [];
     }
   }
@@ -234,7 +300,7 @@ class SupabaseService {
       if (response == null) return null;
       return _mapSupabaseUserToLocal(Map<String, dynamic>.from(response));
     } catch (e) {
-      debugPrint('⚠️ Failed to fetch user $email from Supabase: $e');
+      debugPrint('âš ï¸ Failed to fetch user $email from Supabase: $e');
       return null;
     }
   }
@@ -268,7 +334,7 @@ class SupabaseService {
       });
       return true;
     } catch (e) {
-      debugPrint('⚠️ Failed to upsert user in Supabase: $e');
+      debugPrint('âš ï¸ Failed to upsert user in Supabase: $e');
       return false;
     }
   }
@@ -295,7 +361,7 @@ class SupabaseService {
         };
       }).toList();
     } catch (e) {
-      debugPrint('⚠️ Failed to fetch vouchers from Supabase: $e');
+      debugPrint('âš ï¸ Failed to fetch vouchers from Supabase: $e');
       return [];
     }
   }
@@ -314,7 +380,7 @@ class SupabaseService {
       });
       return true;
     } catch (e) {
-      debugPrint('⚠️ Failed to upsert voucher in Supabase: $e');
+      debugPrint('âš ï¸ Failed to upsert voucher in Supabase: $e');
       return false;
     }
   }
@@ -324,7 +390,7 @@ class SupabaseService {
       await client.from('vouchers').delete().eq('id', id);
       return true;
     } catch (e) {
-      debugPrint('⚠️ Failed to delete voucher from Supabase: $e');
+      debugPrint('âš ï¸ Failed to delete voucher from Supabase: $e');
       return false;
     }
   }
@@ -483,7 +549,7 @@ class SupabaseService {
       final nowDt = DateTime.now();
       final claimerNotif = NotificationModel(
         id: 'notif_ref_c_$shortStamp',
-        title: '🎉 Kode Referral Berhasil Diklaim!',
+        title: 'ðŸŽ‰ Kode Referral Berhasil Diklaim!',
         body:
             'Selamat! Kamu memakai kode $cleanCode dari $ownerName dan mendapatkan hadiah: Voucher Diskon 15% (PROMO REFERRAL 15%). Langsung cek menu Voucher!',
         type: NotificationType.referralReward,
@@ -494,7 +560,7 @@ class SupabaseService {
       );
       final ownerNotif = NotificationModel(
         id: 'notif_ref_o_$shortStamp',
-        title: '🎁 Kode Referralmu Digunakan!',
+        title: 'ðŸŽ Kode Referralmu Digunakan!',
         body:
             '$claimerEmail baru saja memakai kode referralmu ($cleanCode)! Kamu mendapatkan hadiah: +50 Poin RC dan Voucher Diskon 15% (REWARD AJAK TEMAN 15%).',
         type: NotificationType.referralReward,
@@ -517,7 +583,7 @@ class SupabaseService {
             'Berhasil! Kode dari $ownerName valid. Kamu mendapatkan Voucher Diskon 15%!',
       };
     } catch (e) {
-      debugPrint('⚠️ Referral claim error: $e');
+      debugPrint('âš ï¸ Referral claim error: $e');
       return {
         'success': false,
         'message': 'Gagal memverifikasi kode referral: $e',
@@ -554,7 +620,7 @@ class SupabaseService {
         );
       }).toList();
     } catch (e) {
-      debugPrint('⚠️ Failed to fetch notifications from Supabase: $e');
+      debugPrint('âš ï¸ Failed to fetch notifications from Supabase: $e');
       return [];
     }
   }
@@ -573,18 +639,177 @@ class SupabaseService {
       });
       return true;
     } catch (e) {
-      debugPrint('⚠️ Failed to upsert notification in Supabase: $e');
+      debugPrint('âš ï¸ Failed to upsert notification in Supabase: $e');
       return false;
+    }
+  }
+
+  // ==================== CHAT MESSAGES ====================
+
+  static Map<String, dynamic> _messageToSupabase(ChatMessageModel m) {
+    return {
+      'id': m.id,
+      'sender_email': m.senderEmail,
+      'sender_name': m.senderName,
+      'sender_role': m.senderRole,
+      'message': m.message,
+      'timestamp': m.timestamp.toIso8601String(),
+      'receiver_email': m.receiverEmail,
+      'image_url': m.imageUrl,
+      'is_read': m.isRead,
+    };
+  }
+
+  static ChatMessageModel _messageFromSupabase(Map<String, dynamic> m) {
+    return ChatMessageModel(
+      id: m['id']?.toString() ?? '',
+      senderEmail: (m['sender_email'] ?? m['senderEmail'])?.toString() ?? '',
+      senderName: (m['sender_name'] ?? m['senderName'])?.toString() ?? '',
+      senderRole: (m['sender_role'] ?? m['senderRole'])?.toString() ?? 'user',
+      message: (m['message'])?.toString() ?? '',
+      timestamp: DateTime.tryParse((m['timestamp'] ?? m['created_at'])?.toString() ?? '') ?? DateTime.now(),
+      receiverEmail: (m['receiver_email'] ?? m['receiverEmail'])?.toString(),
+      imageUrl: (m['image_url'] ?? m['imageUrl'])?.toString(),
+      isRead: (m['is_read'] ?? m['isRead']) == true,
+    );
+  }
+
+  static Future<bool> upsertMessage(ChatMessageModel msg) async {
+    try {
+      await client.from('messages').upsert(_messageToSupabase(msg));
+      return true;
+    } catch (e) {
+      debugPrint('⚠️ Failed to upsert message in Supabase: $e');
+      return false;
+    }
+  }
+
+  static Future<List<ChatMessageModel>> getMessagesForUser(String userEmail) async {
+    try {
+      // Fetch messages involving this user (as sender, or as receiver from admin).
+      final response = await client
+          .from('messages')
+          .select()
+          .or('sender_email.eq.$userEmail,receiver_email.eq.$userEmail')
+          .order('timestamp', ascending: true);
+      return (response as List)
+          .map((e) => _messageFromSupabase(Map<String, dynamic>.from(e as Map)))
+          .where((m) => m.id.isNotEmpty)
+          .toList();
+    } catch (e) {
+      debugPrint('⚠️ Failed to fetch messages from Supabase: $e');
+      return [];
+    }
+  }
+
+  static Future<List<ChatMessageModel>> getAllMessages() async {
+    try {
+      final response = await client
+          .from('messages')
+          .select()
+          .order('timestamp', ascending: true);
+      return (response as List)
+          .map((e) => _messageFromSupabase(Map<String, dynamic>.from(e as Map)))
+          .where((m) => m.id.isNotEmpty)
+          .toList();
+    } catch (e) {
+      debugPrint('⚠️ Failed to fetch all messages from Supabase: $e');
+      return [];
+    }
+  }
+
+  static Future<void> syncMessagesForUser(String userEmail) async {
+    try {
+      final remote = await getMessagesForUser(userEmail);
+      for (final m in remote) {
+        await HiveDb.instance.messagesBox.put(m.id, m.toMap());
+      }
+    } catch (e) {
+      debugPrint('⚠️ syncMessagesForUser error: $e');
+    }
+  }
+
+  static Future<void> syncAllMessages() async {
+    try {
+      final remote = await getAllMessages();
+      for (final m in remote) {
+        await HiveDb.instance.messagesBox.put(m.id, m.toMap());
+      }
+    } catch (e) {
+      debugPrint('⚠️ syncAllMessages error: $e');
     }
   }
 
   // ==================== SEED & SYNC ====================
 
+  /// Pull latest products from Supabase into local Hive.
+  /// Supabase is treated as source of truth for the product catalog.
+  static Future<void> syncProductsFromRemote() async {
+    try {
+      final remoteProducts = await getAllProducts();
+      if (remoteProducts.isEmpty) {
+        // Could be empty catalog or a fetch error (getAllProducts returns []).
+        // Don't wipe local cache blindly.
+        return;
+      }
+      final box = HiveDb.instance.productsBox;
+      await box.clear();
+      for (final prod in remoteProducts) {
+        await box.put(prod.id, prod);
+      }
+    } catch (e) {
+      debugPrint('?? syncProductsFromRemote error: $e');
+    }
+  }
+
+  /// Pull latest orders from Supabase into local Hive (merge).
+  static Future<void> syncOrdersFromRemote() async {
+    try {
+      final remoteOrders = await getOrders();
+      for (final rOrd in remoteOrders) {
+        await HiveDb.instance.ordersBox.put(rOrd.id, rOrd);
+      }
+    } catch (e) {
+      debugPrint('âš ï¸ syncOrdersFromRemote error: $e');
+    }
+  }
+
+  /// Pull notifications for active user/admin from Supabase.
+  static Future<void> syncNotificationsForActiveUser() async {
+    try {
+      final session = HiveDb.instance.getUserSession();
+      final email = session?['email']?.toString();
+      final role = session?['role']?.toString() ?? 'user';
+      final targets = <String?>{
+        if (role == 'admin') 'admin',
+        if (role != 'admin') email,
+        if (role != 'admin') 'user', // legacy
+        'both',
+      };
+      for (final target in targets) {
+        if (target == null || target.isEmpty) continue;
+        final remoteNotifs = await getNotifications(recipient: target);
+        for (final rn in remoteNotifs) {
+          await HiveDb.instance.notificationsBox.put(rn.id, rn.toMap());
+        }
+      }
+    } catch (e) {
+      debugPrint('âš ï¸ syncNotificationsForActiveUser error: $e');
+    }
+  }
+
+  /// Convenience refresh used by screens after important actions.
+  static Future<void> syncAllForActiveSession() async {
+    await syncProductsFromRemote();
+    await syncOrdersFromRemote();
+    await syncNotificationsForActiveUser();
+  }
+
   /// Sinkronisasi otomatis: Jika Supabase masih kosong, upload data dari Hive ke Supabase.
   /// Jika Supabase sudah ada data, download dan update cache lokal Hive.
   static Future<void> syncWithHive() async {
     try {
-      debugPrint('🔄 Checking Supabase & Hive synchronization...');
+      debugPrint('ðŸ”„ Checking Supabase & Hive synchronization...');
       final remoteCats = await getCategories();
 
       // 1. Sync Categories
@@ -592,7 +817,7 @@ class SupabaseService {
         // Upload local categories to Supabase
         final localCats = HiveDb.instance.getCategories();
         if (localCats.isNotEmpty) {
-          debugPrint('📤 Seeding ${localCats.length} categories to Supabase...');
+          debugPrint('ðŸ“¤ Seeding ${localCats.length} categories to Supabase...');
           for (final cat in localCats) {
             await client.from('categories').upsert(cat.toSupabaseMap());
           }
@@ -604,22 +829,17 @@ class SupabaseService {
         }
       }
 
-      // 2. Sync Products
-      final remoteProducts = await getActiveProducts();
-      if (remoteProducts.isEmpty) {
-        // Upload local products to Supabase
-        final localProducts = HiveDb.instance.getProducts();
-        if (localProducts.isNotEmpty) {
-          debugPrint('📤 Seeding ${localProducts.length} products to Supabase...');
-          for (final prod in localProducts) {
-            await client.from('products').upsert(prod.toSupabaseMap());
-          }
-        }
-      } else {
-        // Update local Hive with Supabase products
+      // 2. Sync Products (Supabase is source of truth)
+      final remoteProducts = await getAllProducts();
+      if (remoteProducts.isNotEmpty) {
+        // Replace local cache with remote products to avoid stale/demo items.
+        await HiveDb.instance.productsBox.clear();
         for (final prod in remoteProducts) {
           await HiveDb.instance.productsBox.put(prod.id, prod);
         }
+      } else {
+        // Remote empty: keep local cache as-is (do not auto-seed demo data to Supabase).
+        debugPrint('?? Supabase products empty; skipping product seed upload.');
       }
 
       // 3. Sync Orders (Two-way merge: push seeded/local orders to Supabase & pull remote orders)
@@ -690,9 +910,9 @@ class SupabaseService {
         await HiveDb.instance.notificationsBox.put(rn.id, rn.toMap());
       }
 
-      debugPrint('✅ Supabase & Hive sync completed successfully!');
+      debugPrint('âœ… Supabase & Hive sync completed successfully!');
     } catch (e) {
-      debugPrint('⚠️ Error during syncWithHive: $e');
+      debugPrint('âš ï¸ Error during syncWithHive: $e');
     }
   }
 }

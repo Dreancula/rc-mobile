@@ -16,10 +16,17 @@ class NotificationScreen extends StatelessWidget {
   Widget build(BuildContext context) {
     final service = NotificationService();
     service.initialize();
+    final session = HiveDb.instance.getUserSession();
+    final email = session?['email']?.toString();
+    final userId = session?['id']?.toString();
 
     return Consumer<NotificationService>(
       builder: (context, notifService, _) {
-        final notifications = notifService.getNotifications(recipient: recipient);
+        final notifications = notifService.getNotifications(
+          recipient: recipient,
+          email: email,
+          userId: userId,
+        );
         final unreadCount = notifications.where((n) => !n.isRead).length;
 
         return Scaffold(
@@ -46,16 +53,29 @@ class NotificationScreen extends StatelessWidget {
                 tooltip: 'Sinkronkan Notifikasi',
                 icon: const Icon(Icons.refresh_rounded, color: AppColors.pitchBlack, size: 20),
                 onPressed: () async {
-                  final remote = await SupabaseService.getNotifications(recipient: recipient);
+                  // Sync based on actual identity for users, role for admin.
+                  final target = (recipient == 'admin') ? 'admin' : (email ?? recipient);
+                  final remote = await SupabaseService.getNotifications(recipient: target);
                   for (final n in remote) {
                     await HiveDb.instance.notificationsBox.put(n.id, n.toMap());
+                  }
+                  // Also fetch legacy role-based user notifications for backward compat.
+                  if (recipient != 'admin') {
+                    final legacy = await SupabaseService.getNotifications(recipient: 'user');
+                    for (final n in legacy) {
+                      await HiveDb.instance.notificationsBox.put(n.id, n.toMap());
+                    }
                   }
                   await notifService.refresh();
                 },
               ),
               if (unreadCount > 0)
                 TextButton(
-                  onPressed: () => notifService.markAllAsRead(),
+                  onPressed: () => notifService.markAllAsRead(
+                    recipient: recipient,
+                    email: email,
+                    userId: userId,
+                  ),
                   child: const Text(
                     'Tandai Dibaca',
                     style: TextStyle(

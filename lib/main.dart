@@ -7,6 +7,8 @@ import 'core/services/notification_service.dart';
 import 'core/services/supabase_service.dart';
 import 'core/theme/app_theme.dart';
 import 'core/localization/language_provider.dart';
+import 'features/home/data/repositories/cart_repository.dart';
+import 'features/home/data/repositories/order_repository.dart';
 import 'features/splash/presentation/screens/splash_screen.dart';
 import 'features/auth/presentation/screens/auth_screen.dart';
 import 'features/main_navigation/presentation/screens/main_navigation_screen.dart';
@@ -83,9 +85,24 @@ class _RepublikCasualAppState extends State<RepublikCasualApp> {
     });
   }
 
+  Future<void> _postLoginSync() async {
+    // Reload singletons so they don't carry previous account state.
+    CartRepository().reload();
+    OrderRepository().reload();
+    NotificationService().initialize();
+    try {
+      await SupabaseService.syncAllForActiveSession();
+      CartRepository().reload();
+      OrderRepository().reload();
+      await NotificationService().refresh();
+    } catch (_) {}
+  }
+
   void _onAuthSuccess() {
     final session = HiveDb.instance.getUserSession();
     final role = session?['role'] ?? 'user';
+    // Fire-and-forget sync after login.
+    _postLoginSync();
 
     setState(() {
       _currentScreen = role == 'admin'
@@ -95,12 +112,14 @@ class _RepublikCasualAppState extends State<RepublikCasualApp> {
   }
 
   void _navigateToMain() {
+    _postLoginSync();
     setState(() {
       _currentScreen = MainNavigationScreen(onLogout: _navigateToAuth);
     });
   }
 
   void _navigateToAdmin() {
+    _postLoginSync();
     setState(() {
       _currentScreen = AdminScreen(onLogout: _navigateToAuth);
     });

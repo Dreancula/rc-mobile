@@ -5,6 +5,8 @@ import 'package:provider/provider.dart';
 import 'package:rc_mobile_v2/core/database/hive_db.dart';
 import 'package:rc_mobile_v2/core/services/notification_service.dart';
 import 'package:rc_mobile_v2/core/theme/app_colors.dart';
+import 'package:rc_mobile_v2/features/home/data/repositories/cart_repository.dart';
+import 'package:rc_mobile_v2/features/home/data/repositories/order_repository.dart';
 import 'package:rc_mobile_v2/features/notifications/presentation/screens/notification_screen.dart';
 import 'admin_dashboard.dart';
 import 'admin_user_screen.dart';
@@ -41,7 +43,11 @@ class _AdminScreenState extends State<AdminScreen> {
   }
 
   void _logout() async {
+    await _db.clearUserScopedCachesOnLogout();
     await _db.clearUserSession();
+    CartRepository().reset();
+    OrderRepository().reset();
+    NotificationService().reset();
     if (mounted) widget.onLogout?.call();
   }
 

@@ -1,12 +1,16 @@
+import 'dart:async';
+import 'dart:convert';
+import 'dart:io';
+
 import 'package:flutter/material.dart';
+import 'package:image_picker/image_picker.dart';
+
 import '../../../../core/database/hive_db.dart';
 import '../../../../core/services/gemini_ai_service.dart';
+import '../../../../core/services/supabase_service.dart';
 import '../../../../core/theme/app_colors.dart';
 import '../../../../core/theme/app_text_styles.dart';
 import '../../domain/models/chat_message_model.dart';
-import 'package:image_picker/image_picker.dart';
-import 'dart:convert';
-import 'dart:io';
 
 class ChatScreen extends StatefulWidget {
   final VoidCallback? onBack;
@@ -25,9 +29,10 @@ class _ChatScreenState extends State<ChatScreen> {
   late String _name;
   bool _isLoading = false;
   String _filterType = 'all'; // 'all', 'private', 'order'
-  bool _isAiMode = true;
+  bool _isAiMode = false; // default to admin chat so user messages reach admin
   bool _aiTyping = false;
   final List<Map<String, String>> _aiMessages = [];
+  Timer? _pollTimer;
 
   @override
   void initState() {
@@ -36,13 +41,30 @@ class _ChatScreenState extends State<ChatScreen> {
     _email = session?['email'] as String? ?? '';
     _name = session?['name'] as String? ?? 'User';
     WidgetsBinding.instance.addPostFrameCallback((_) {
+      _syncMessages();
       _markRead();
       _scrollToBottom();
     });
+    _pollTimer = Timer.periodic(const Duration(seconds: 5), (_) {
+      if (mounted && !_isAiMode) _syncMessages(silent: true);
+    });
+  }
+
+  Future<void> _syncMessages({bool silent = false}) async {
+    if (_email.isEmpty) return;
+    try {
+      await SupabaseService.syncMessagesForUser(_email);
+      if (!mounted) return;
+      if (!silent) {
+        _markRead();
+      }
+      setState(() {});
+    } catch (_) {}
   }
 
   @override
   void dispose() {
+    _pollTimer?.cancel();
     _msgCtrl.dispose();
     _scrollCtrl.dispose();
     super.dispose();

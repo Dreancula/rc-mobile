@@ -21,6 +21,16 @@ class OrderRepository {
     _orders.addAll(_db.getOrders());
   }
 
+  /// Reload orders from local DB (call after sync/login/logout).
+  void reload() {
+    _loadFromHive();
+  }
+
+  /// Clear in-memory cache.
+  void reset() {
+    _orders.clear();
+  }
+
   List<OrderModel> get orders {
     final sorted = List<OrderModel>.from(_orders);
     sorted.sort((a, b) => b.orderDate.compareTo(a.orderDate));
@@ -321,22 +331,28 @@ class OrderRepository {
     NotificationType type;
     String recipient;
 
+    // Resolve owner recipient for user-facing notifications.
+    final ownerEmail = _db.getUserEmailById(order.userId);
+    final userRecipient = (ownerEmail != null && ownerEmail.isNotEmpty)
+        ? ownerEmail
+        : order.userId; // fallback
+
     switch (newStatus) {
       case OrderStatus.paid:
         title = 'Pembayaran Dikonfirmasi';
         body = 'Pesanan ${order.orderNumber} telah dikonfirmasi pembayarannya';
         type = NotificationType.paymentConfirmed;
-        recipient = 'user';
+        recipient = userRecipient;
       case OrderStatus.processing:
         title = 'Pesanan Diproses';
         body = 'Pesanan ${order.orderNumber} sedang diproses';
         type = NotificationType.orderProcessing;
-        recipient = 'user';
+        recipient = userRecipient;
       case OrderStatus.shipped:
         title = 'Pesanan Dikirim';
         body = 'Pesanan ${order.orderNumber} sedang dalam pengiriman';
         type = NotificationType.orderShipped;
-        recipient = 'user';
+        recipient = userRecipient;
       case OrderStatus.delivered:
         title = 'Pesanan Selesai';
         body = '${order.userName} telah menerima pesanan ${order.orderNumber}';

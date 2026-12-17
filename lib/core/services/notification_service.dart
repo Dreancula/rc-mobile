@@ -21,15 +21,24 @@ class NotificationService extends ChangeNotifier {
   bool _initialized = false;
 
   void initialize() {
-    if (_initialized) return;
-    _unreadCount = _db.getUnreadNotificationCount();
-    _unreadUserCount = _db.getUnreadNotificationCount(recipient: 'user');
-    _unreadAdminCount = _db.getUnreadNotificationCount(recipient: 'admin');
+    // Always refresh counts so a new session doesn't inherit stale values.
+    _refreshUnreadCount();
+    if (_initialized) {
+      notifyListeners();
+      return;
+    }
     _initialized = true;
-
     WidgetsBinding.instance.addPostFrameCallback((_) {
       notifyListeners();
     });
+  }
+
+  /// Reset in-memory state (call on logout).
+  void reset() {
+    _unreadCount = 0;
+    _unreadUserCount = 0;
+    _unreadAdminCount = 0;
+    notifyListeners();
   }
 
   Future<void> createNotification({
@@ -56,8 +65,14 @@ class NotificationService extends ChangeNotifier {
   }
 
   void _refreshUnreadCount() {
+    final session = _db.getUserSession();
+    final email = session?['email']?.toString();
+    final userId = session?['id']?.toString();
     _unreadCount = _db.getUnreadNotificationCount();
-    _unreadUserCount = _db.getUnreadNotificationCount(recipient: 'user');
+    _unreadUserCount = _db.getUnreadNotificationCountForUser(
+      email: email,
+      userId: userId,
+    );
     _unreadAdminCount = _db.getUnreadNotificationCount(recipient: 'admin');
   }
 
@@ -72,8 +87,12 @@ class NotificationService extends ChangeNotifier {
     notifyListeners();
   }
 
-  Future<void> markAllAsRead() async {
-    await _db.markAllNotificationsAsRead();
+  Future<void> markAllAsRead({String? recipient, String? email, String? userId}) async {
+    await _db.markAllNotificationsAsRead(
+      recipient: recipient,
+      email: email,
+      userId: userId,
+    );
     _refreshUnreadCount();
     notifyListeners();
   }
@@ -88,10 +107,32 @@ class NotificationService extends ChangeNotifier {
     SoundHelper.playNotificationSound();
   }
 
-  List<NotificationModel> getNotifications({String? recipient}) {
+  List<NotificationModel> getNotifications({
+    String? recipient,
+    String? email,
+    String? userId,
+  }) {
     var list = _db.getNotifications();
     if (recipient != null) {
-      list = list.where((n) => n.recipient == recipient || n.recipient == 'both').toList();
+      if (recipient == 'admin') {
+        list = list
+            .where((n) => n.recipient == 'admin' || n.recipient == 'both')
+            .toList();
+      } else if (recipient == 'user') {
+        // User-facing notifications: prefer user-specific recipient.
+        // Legacy 'user'/'both' are included for backward compat but will be
+        // cleared on logout; new notifications should target email/userId.
+        list = list.where((n) {
+          final r = n.recipient;
+          if (r == 'both' || r == 'user') return true;
+          if (email != null && email.isNotEmpty && r == email) return true;
+          if (userId != null && userId.isNotEmpty && r == userId) return true;
+          return false;
+        }).toList();
+      } else {
+        // Treat as explicit recipient id/email.
+        list = list.where((n) => n.recipient == recipient || n.recipient == 'both').toList();
+      }
     }
     return list;
   }

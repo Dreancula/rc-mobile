@@ -1,9 +1,12 @@
+import 'dart:async';
+import 'dart:io';
+
 import 'package:flutter/material.dart';
+import 'package:image_picker/image_picker.dart';
 import 'package:rc_mobile_v2/core/database/hive_db.dart';
+import 'package:rc_mobile_v2/core/services/supabase_service.dart';
 import 'package:rc_mobile_v2/core/theme/app_colors.dart';
 import 'package:rc_mobile_v2/features/home/domain/models/chat_message_model.dart';
-import 'package:image_picker/image_picker.dart';
-import 'dart:io';
 
 class AdminChatScreen extends StatefulWidget {
   final HiveDb db;
@@ -16,6 +19,27 @@ class AdminChatScreen extends StatefulWidget {
 class _AdminChatScreenState extends State<AdminChatScreen> {
   String? _selectedEmail;
   String _filterType = 'all'; // 'all', 'private', 'order'
+  Timer? _pollTimer;
+
+  @override
+  void initState() {
+    super.initState();
+    _sync();
+    _pollTimer = Timer.periodic(const Duration(seconds: 5), (_) => _sync());
+  }
+
+  Future<void> _sync() async {
+    try {
+      await SupabaseService.syncAllMessages();
+      if (mounted) setState(() {});
+    } catch (_) {}
+  }
+
+  @override
+  void dispose() {
+    _pollTimer?.cancel();
+    super.dispose();
+  }
 
   @override
   Widget build(BuildContext context) {
@@ -285,16 +309,27 @@ class _ChatDetailState extends State<_ChatDetail> {
   final _msgCtrl = TextEditingController();
   final _scrollCtrl = ScrollController();
   final _imagePicker = ImagePicker();
+  Timer? _pollTimer;
 
   @override
   void initState() {
     super.initState();
     widget.db.markMessagesRead(widget.email);
     WidgetsBinding.instance.addPostFrameCallback((_) => _scrollToBottom());
+    _sync();
+    _pollTimer = Timer.periodic(const Duration(seconds: 5), (_) => _sync());
+  }
+
+  Future<void> _sync() async {
+    try {
+      await SupabaseService.syncMessagesForUser(widget.email);
+      if (mounted) setState(() {});
+    } catch (_) {}
   }
 
   @override
   void dispose() {
+    _pollTimer?.cancel();
     _msgCtrl.dispose();
     _scrollCtrl.dispose();
     super.dispose();

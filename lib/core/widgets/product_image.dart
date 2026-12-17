@@ -1,7 +1,8 @@
-import 'dart:io';
 import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import '../../core/theme/app_colors.dart';
+import 'file_image_io.dart'
+    if (dart.library.html) 'file_image_stub.dart';
 
 class ProductImage extends StatelessWidget {
   final String imageUrl;
@@ -62,8 +63,8 @@ class ProductImage extends StatelessWidget {
           image = _placeholder();
         }
       } else {
-        image = Image.file(
-          File(imageUrl),
+        image = fileImage(
+          imageUrl,
           fit: fit,
           width: width,
           height: height,

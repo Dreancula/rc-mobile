@@ -17,6 +17,16 @@ class CartRepository {
     _items.addAll(_db.getCartItems());
   }
 
+  /// Reload cart from local DB (call after login/logout/sync).
+  void reload() {
+    _loadFromHive();
+  }
+
+  /// Clear in-memory cart (used on logout; DB cart is cleared separately).
+  void reset() {
+    _items.clear();
+  }
+
   List<CartItemModel> get items => List.unmodifiable(_items);
 
   int get itemCount => _items.fold(0, (sum, item) => sum + item.quantity);
