@@ -267,7 +267,10 @@ class _HistoryScreenState extends State<HistoryScreen>
   @override
   Widget build(BuildContext context) {
     final stats = _orderRepo.getOrderStats();
-    return Scaffold(
+    return Container(
+      color: AppColors.pureWhite,
+      child: SafeArea(
+        child: Scaffold(
       backgroundColor: AppColors.offWhite,
       appBar: _buildAppBar(stats),
       body: Column(
@@ -282,6 +285,8 @@ class _HistoryScreenState extends State<HistoryScreen>
           ),
         ],
       ),
+        ),
+      ),
     );
   }
 
@@ -292,6 +297,7 @@ class _HistoryScreenState extends State<HistoryScreen>
     return AppBar(
       backgroundColor: AppColors.pureWhite,
       elevation: 0,
+      primary: false,
       title: Row(
         children: [
           Container(

@@ -740,6 +740,21 @@ class SupabaseService {
     }
   }
 
+  static Future<void> syncMessagesForActiveSession() async {
+    try {
+      final session = HiveDb.instance.getUserSession();
+      final role = session?['role']?.toString() ?? 'user';
+      final email = session?['email']?.toString() ?? '';
+      if (role == 'admin') {
+        await syncAllMessages();
+      } else if (email.isNotEmpty) {
+        await syncMessagesForUser(email);
+      }
+    } catch (e) {
+      debugPrint('⚠️ syncMessagesForActiveSession error: $e');
+    }
+  }
+
   // ==================== SEED & SYNC ====================
 
   /// Pull latest products from Supabase into local Hive.
@@ -803,6 +818,7 @@ class SupabaseService {
     await syncProductsFromRemote();
     await syncOrdersFromRemote();
     await syncNotificationsForActiveUser();
+    await syncMessagesForActiveSession();
   }
 
   /// Sinkronisasi otomatis: Jika Supabase masih kosong, upload data dari Hive ke Supabase.

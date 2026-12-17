@@ -7,6 +7,8 @@ import '../../../../core/services/supabase_service.dart';
 import '../../../../core/theme/app_colors.dart';
 import '../../../../core/theme/app_text_styles.dart';
 import '../../../../core/constants/app_constants.dart';
+import '../../../home/presentation/screens/history_screen.dart';
+import '../../../admin/presentation/screens/admin_screen.dart';
 
 class NotificationScreen extends StatelessWidget {
   final String? recipient;
@@ -132,6 +134,7 @@ class NotificationScreen extends StatelessWidget {
     return GestureDetector(
       onTap: () {
         if (!notif.isRead) service.markAsRead(notif.id);
+        _handleTap(context, notif);
       },
       child: AnimatedContainer(
         duration: const Duration(milliseconds: 200),
@@ -244,6 +247,28 @@ class NotificationScreen extends StatelessWidget {
       case NotificationType.referralReward:
         return const Color(0xFF7C3AED);
     }
+  }
+
+  void _handleTap(BuildContext context, NotificationModel notif) {
+    final session = HiveDb.instance.getUserSession();
+    final role = session?['role']?.toString() ?? 'user';
+    final isAdmin = role == 'admin' || recipient == 'admin';
+
+    // Order-related notifications -> open orders/history screen.
+    if (notif.orderId != null && notif.orderId!.isNotEmpty) {
+      Navigator.push(
+        context,
+        MaterialPageRoute(
+          builder: (_) => isAdmin
+              ? const AdminScreen(initialIndex: 3)
+              : const HistoryScreen(),
+        ),
+      );
+      return;
+    }
+
+    // Fallback: for now no dedicated chat notification type, but keep useful default.
+    // If opened from admin notification center and it's not order-related, do nothing special.
   }
 
   String _formatTime(DateTime dt) {

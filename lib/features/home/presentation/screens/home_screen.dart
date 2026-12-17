@@ -98,6 +98,7 @@ class _HomeScreenState extends State<HomeScreen> {
     try {
       await SupabaseService.syncProductsFromRemote();
       await SupabaseService.syncNotificationsForActiveUser();
+      await SupabaseService.syncMessagesForActiveSession();
       if (!mounted) return;
       _loadProducts();
       _updateCartCount();

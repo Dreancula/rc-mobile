@@ -1,9 +1,12 @@
 import 'dart:io';
+import 'dart:async';
+
 import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:provider/provider.dart';
 import 'package:rc_mobile_v2/core/database/hive_db.dart';
 import 'package:rc_mobile_v2/core/services/notification_service.dart';
+import 'package:rc_mobile_v2/core/services/supabase_service.dart';
 import 'package:rc_mobile_v2/core/theme/app_colors.dart';
 import 'package:rc_mobile_v2/features/home/data/repositories/cart_repository.dart';
 import 'package:rc_mobile_v2/features/home/data/repositories/order_repository.dart';
@@ -24,7 +27,8 @@ import 'admin_review_screen.dart';
 
 class AdminScreen extends StatefulWidget {
   final VoidCallback? onLogout;
-  const AdminScreen({super.key, this.onLogout});
+  final int initialIndex;
+  const AdminScreen({super.key, this.onLogout, this.initialIndex = 0});
 
   @override
   State<AdminScreen> createState() => _AdminScreenState();
@@ -35,11 +39,27 @@ class _AdminScreenState extends State<AdminScreen> {
   int _selectedIndex = 0;
   final _scaffoldKey = GlobalKey<ScaffoldState>();
   String _searchQuery = '';
+  Timer? _autoRefreshTimer;
 
   @override
   void initState() {
     super.initState();
+    _selectedIndex = widget.initialIndex;
     _db.getUserSession();
+    _autoRefreshTimer = Timer.periodic(const Duration(seconds: 10), (_) async {
+      await SupabaseService.syncNotificationsForActiveUser();
+      await SupabaseService.syncMessagesForActiveSession();
+      await SupabaseService.syncOrdersFromRemote();
+      OrderRepository().reload();
+      await NotificationService().refresh();
+      if (mounted) setState(() {});
+    });
+  }
+
+  @override
+  void dispose() {
+    _autoRefreshTimer?.cancel();
+    super.dispose();
   }
 
   void _logout() async {

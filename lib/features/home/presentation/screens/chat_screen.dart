@@ -370,7 +370,10 @@ ${jsonEncode(complaints)}
 
   @override
   Widget build(BuildContext context) {
-    return Scaffold(
+    return Container(
+      color: AppColors.pureWhite,
+      child: SafeArea(
+        child: Scaffold(
       backgroundColor: AppColors.offWhite,
       appBar: _buildAppBar(),
       body: Column(
@@ -435,6 +438,8 @@ ${jsonEncode(complaints)}
           ),
           _buildInputBar(),
         ],
+      ),
+        ),
       ),
     );
   }
@@ -683,6 +688,7 @@ ${jsonEncode(complaints)}
     return AppBar(
       backgroundColor: AppColors.pureWhite,
       elevation: 0,
+      primary: false,
       leading: IconButton(
         icon: const Icon(
           Icons.arrow_back_ios_new,

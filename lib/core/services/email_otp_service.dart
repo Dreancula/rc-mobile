@@ -17,8 +17,9 @@ class EmailOtpService {
     try {
       // 1. Generate 6 digit angka
       final otp = (100000 + Random().nextInt(900000)).toString();
-      final expiresAt =
-          DateTime.now().add(const Duration(minutes: 5)).toIso8601String();
+      final expiresAt = DateTime.now()
+          .add(const Duration(minutes: 5))
+          .toIso8601String();
 
       // 2. Simpan OTP ke tabel Supabase 'otp_codes'
       try {
@@ -33,12 +34,11 @@ class EmailOtpService {
       }
 
       // 3. Kirim Email via Webhook / Provider
-      final emailSent = await _deliverEmail(
-        toEmail: email.trim(),
-        otp: otp,
-      );
+      final emailSent = await _deliverEmail(toEmail: email.trim(), otp: otp);
 
-      debugPrint('📧 [EmailOtpService] OTP untuk $email: $otp (Terkirim: $emailSent)');
+      debugPrint(
+        '📧 [EmailOtpService] OTP untuk $email: $otp (Terkirim: $emailSent)',
+      );
 
       return {
         'success': true,
@@ -48,10 +48,7 @@ class EmailOtpService {
       };
     } catch (e) {
       debugPrint('❌ Error sending OTP: $e');
-      return {
-        'success': false,
-        'message': 'Gagal mengirim OTP: $e',
-      };
+      return {'success': false, 'message': 'Gagal mengirim OTP: $e'};
     }
   }
 
@@ -104,42 +101,108 @@ class EmailOtpService {
     required String toEmail,
     required String otp,
   }) async {
-    // Template Email HTML Republik Casual
-    final htmlContent = '''
+    // Template Email HTML Republik Casual (table-based + inline style agar
+    // tampil konsisten di Gmail, Outlook, dan aplikasi email mobile)
+    final year = DateTime.now().year;
+    final htmlContent =
+        '''
 <!DOCTYPE html>
-<html>
+<html lang="id">
 <head>
   <meta charset="utf-8">
-  <style>
-    body { font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif; background-color: #f7f7f7; margin: 0; padding: 30px; }
-    .card { max-width: 480px; margin: 0 auto; background: #ffffff; border-radius: 16px; padding: 36px; border: 1px solid #eeeeee; box-shadow: 0 4px 16px rgba(0,0,0,0.06); }
-    .header { text-align: center; margin-bottom: 24px; }
-    .logo { font-size: 20px; font-weight: 900; letter-spacing: 2px; color: #111111; text-transform: uppercase; }
-    .title { font-size: 20px; font-weight: 700; color: #111111; margin-top: 16px; margin-bottom: 8px; }
-    .desc { font-size: 14px; color: #666666; line-height: 1.6; margin-bottom: 28px; }
-    .otp-box { background: #f4f4f4; border-radius: 12px; padding: 20px; text-align: center; letter-spacing: 8px; font-size: 32px; font-weight: 800; color: #000000; font-family: monospace; border: 1px dashed #cccccc; margin-bottom: 24px; }
-    .notice { font-size: 12px; color: #999999; text-align: center; line-height: 1.5; }
-    .footer { text-align: center; margin-top: 30px; font-size: 11px; color: #aaaaaa; }
-  </style>
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <meta name="color-scheme" content="light only">
+  <title>Kode Verifikasi Republik Casual</title>
 </head>
-<body>
-  <div class="card">
-    <div class="header">
-      <div class="logo">REPUBLIK CASUAL</div>
-      <div class="title">Verifikasi Akun Kamu</div>
-      <div class="desc">Gunakan kode verifikasi (OTP) berikut untuk menyelesaikan verifikasi akun Republik Casual kamu:</div>
-    </div>
-    
-    <div class="otp-box">$otp</div>
+<body style="margin:0;padding:0;background-color:#efefef;font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,Helvetica,Arial,sans-serif;">
 
-    <div class="notice">
-      Kode ini berlaku selama <strong>5 menit</strong>.<br>
-      Demi keamanan akun, jangan pernah bagikan kode ini kepada siapa pun.
-    </div>
+  <!-- Preheader (teks pratinjau di inbox) -->
+  <div style="display:none;max-height:0;overflow:hidden;opacity:0;color:#efefef;font-size:1px;line-height:1px;">
+    Kode verifikasi kamu: $otp. Berlaku 5 menit.
   </div>
-  <div class="footer">
-    &copy; ${DateTime.now().year} Republik Casual. All rights reserved.
-  </div>
+
+  <table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0" style="background-color:#efefef;">
+    <tr>
+      <td align="center" style="padding:32px 16px;">
+
+        <table role="presentation" width="520" cellpadding="0" cellspacing="0" border="0" style="width:100%;max-width:520px;background-color:#ffffff;border-radius:20px;overflow:hidden;">
+
+          <!-- HEADER -->
+          <tr>
+            <td align="center" style="background-color:#111111;padding:36px 24px 30px 24px;">
+              <div style="font-size:11px;letter-spacing:4px;color:#9a9a9a;text-transform:uppercase;margin-bottom:10px;">Official Verification</div>
+              <div style="font-size:26px;font-weight:900;letter-spacing:5px;color:#ffffff;text-transform:uppercase;">Republik Casual</div>
+              <div style="width:40px;height:3px;background-color:#ffffff;margin:16px auto 0 auto;"></div>
+            </td>
+          </tr>
+
+          <!-- ISI -->
+          <tr>
+            <td align="center" style="padding:40px 36px 8px 36px;">
+              <div style="font-size:42px;line-height:48px;">&#128274;</div>
+              <h1 style="margin:14px 0 10px 0;font-size:24px;line-height:30px;font-weight:800;color:#111111;">Verifikasi Akun Kamu</h1>
+              <p style="margin:0;font-size:15px;line-height:24px;color:#5f5f5f;">
+                Hai! Masukkan kode di bawah ini di aplikasi
+                <strong style="color:#111111;">Republik Casual</strong>
+                untuk menyelesaikan verifikasi akun kamu.
+              </p>
+            </td>
+          </tr>
+
+          <!-- KODE OTP -->
+          <tr>
+            <td align="center" style="padding:28px 36px 8px 36px;">
+              <table role="presentation" cellpadding="0" cellspacing="0" border="0" style="width:100%;">
+                <tr>
+                  <td align="center" style="background-color:#f6f6f6;border:2px solid #111111;border-radius:14px;padding:22px 10px;">
+                    <div style="font-size:11px;letter-spacing:3px;color:#8a8a8a;text-transform:uppercase;margin-bottom:8px;">Kode OTP</div>
+                    <div style="font-family:'Courier New',Courier,monospace;font-size:40px;line-height:46px;font-weight:800;letter-spacing:12px;color:#111111;padding-left:12px;">$otp</div>
+                  </td>
+                </tr>
+              </table>
+            </td>
+          </tr>
+
+          <!-- MASA BERLAKU -->
+          <tr>
+            <td align="center" style="padding:18px 36px 8px 36px;">
+              <span style="display:inline-block;background-color:#fff4e0;color:#9a5b00;font-size:13px;font-weight:700;padding:8px 16px;border-radius:999px;">
+                &#9201; Berlaku selama 5 menit
+              </span>
+            </td>
+          </tr>
+
+          <!-- PERINGATAN KEAMANAN -->
+          <tr>
+            <td style="padding:24px 36px 36px 36px;">
+              <table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0" style="background-color:#fafafa;border-left:4px solid #111111;border-radius:8px;">
+                <tr>
+                  <td style="padding:14px 16px;font-size:13px;line-height:20px;color:#666666;">
+                    <strong style="color:#111111;">Demi keamanan akun kamu</strong><br>
+                    Jangan bagikan kode ini kepada siapa pun, termasuk pihak yang mengaku dari Republik Casual.
+                    Kalau kamu tidak merasa memintanya, abaikan saja email ini.
+                  </td>
+                </tr>
+              </table>
+            </td>
+          </tr>
+
+          <!-- FOOTER -->
+          <tr>
+            <td align="center" style="background-color:#111111;padding:24px;">
+              <div style="font-size:12px;letter-spacing:3px;font-weight:800;color:#ffffff;text-transform:uppercase;">Republik Casual</div>
+              <div style="font-size:11px;line-height:18px;color:#8a8a8a;margin-top:8px;">
+                Email ini dikirim otomatis, mohon tidak membalas.<br>
+                &copy; $year Republik Casual. All rights reserved.
+              </div>
+            </td>
+          </tr>
+
+        </table>
+
+      </td>
+    </tr>
+  </table>
 </body>
 </html>
 ''';

@@ -1,13 +1,16 @@
+import 'dart:async';
+import 'dart:io';
+
 import 'package:flutter/material.dart';
 import 'package:image_picker/image_picker.dart';
 import 'package:rc_mobile_v2/core/database/hive_db.dart';
+import 'package:rc_mobile_v2/core/services/supabase_service.dart';
 import 'package:rc_mobile_v2/core/theme/app_colors.dart';
 import 'package:rc_mobile_v2/core/widgets/product_image.dart';
 import 'package:rc_mobile_v2/features/home/domain/models/order_model.dart';
 import 'package:rc_mobile_v2/features/home/domain/models/chat_message_model.dart';
 import 'package:rc_mobile_v2/features/home/data/repositories/order_repository.dart';
 import 'package:rc_mobile_v2/features/admin/data/services/pdf_generator.dart';
-import 'dart:io';
 
 class AdminOrderScreen extends StatefulWidget {
   final HiveDb db;
@@ -20,11 +23,30 @@ class AdminOrderScreen extends StatefulWidget {
 class _AdminOrderScreenState extends State<AdminOrderScreen> {
   late HiveDb _db;
   String _statusFilter = 'Semua';
+  Timer? _autoRefreshTimer;
 
   @override
   void initState() {
     super.initState();
     _db = widget.db;
+    _refreshOrders();
+    _autoRefreshTimer = Timer.periodic(const Duration(seconds: 10), (_) {
+      _refreshOrders(silent: true);
+    });
+  }
+
+  @override
+  void dispose() {
+    _autoRefreshTimer?.cancel();
+    super.dispose();
+  }
+
+  Future<void> _refreshOrders({bool silent = false}) async {
+    try {
+      await SupabaseService.syncOrdersFromRemote();
+      OrderRepository().reload();
+    } catch (_) {}
+    if (mounted) setState(() {});
   }
 
   List<OrderModel> get _orders {
@@ -130,7 +152,7 @@ class _AdminOrderScreenState extends State<AdminOrderScreen> {
                   )
                 : RefreshIndicator(
                     color: AppColors.pitchBlack,
-                    onRefresh: () async => setState(() {}),
+                    onRefresh: _refreshOrders,
                     child: ListView.builder(
                       padding: const EdgeInsets.all(16),
                       itemCount: _orders.length,

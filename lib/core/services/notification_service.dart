@@ -2,6 +2,7 @@ import 'dart:math';
 import 'package:flutter/material.dart';
 import '../database/hive_db.dart';
 import '../models/notification_model.dart';
+import 'local_notification_service.dart';
 import 'sound_helper.dart';
 
 class NotificationService extends ChangeNotifier {
@@ -28,6 +29,18 @@ class NotificationService extends ChangeNotifier {
       return;
     }
     _initialized = true;
+    // Mark existing notifications as seen so we don't spam on first launch.
+    final existing = _db.getNotifications();
+    LocalNotificationService.instance.markSeen(existing.map((e) => e.id));
+    // Also mark existing chat messages as seen to avoid spamming old unread chats.
+    try {
+      for (final raw in _db.messagesBox.values) {
+        if (raw is! Map) continue;
+        final id = (raw['id'] ?? '').toString();
+        if (id.isNotEmpty) LocalNotificationService.instance.markSeen(['chat_$id']);
+      }
+    } catch (_) {}
+    LocalNotificationService.instance.init();
     WidgetsBinding.instance.addPostFrameCallback((_) {
       notifyListeners();
     });
@@ -62,6 +75,24 @@ class NotificationService extends ChangeNotifier {
     _refreshUnreadCount();
     notifyListeners();
     _playSound();
+
+    // Only show system notification if it's for the current logged-in user/role.
+    final session = _db.getUserSession();
+    final email = session?['email']?.toString();
+    final userId = session?['id']?.toString();
+    final role = session?['role']?.toString() ?? 'user';
+    final r = notif.recipient;
+    final isForCurrent = role == 'admin'
+        ? (r == 'admin' || r == 'both')
+        : (r == 'both' || r == 'user' || (email != null && r == email) || (userId != null && r == userId));
+    if (isForCurrent) {
+      await LocalNotificationService.instance.show(
+        id: notif.id,
+        title: notif.title,
+        body: notif.body,
+        payload: _payloadForNotification(notif, role: role),
+      );
+    }
   }
 
   void _refreshUnreadCount() {
@@ -78,7 +109,75 @@ class NotificationService extends ChangeNotifier {
 
   Future<void> refresh() async {
     _refreshUnreadCount();
+    await _showNewUnreadSystemNotifications();
+    await _showNewChatSystemNotifications();
     notifyListeners();
+  }
+
+  /// Show system notifications for new incoming chat messages.
+  Future<void> _showNewChatSystemNotifications() async {
+    final session = _db.getUserSession();
+    final email = session?['email']?.toString() ?? '';
+    final role = session?['role']?.toString() ?? 'user';
+    if (email.isEmpty && role != 'admin') return;
+
+    try {
+      for (final raw in _db.messagesBox.values) {
+        if (raw is! Map) continue;
+        final map = Map<String, dynamic>.from(raw);
+        final senderRole = (map['senderRole'] ?? '').toString();
+        final senderEmail = (map['senderEmail'] ?? '').toString();
+        final receiverEmail = (map['receiverEmail'] ?? '').toString();
+        final message = (map['message'] ?? '').toString();
+        final id = (map['id'] ?? '').toString();
+        final isRead = map['isRead'] == true;
+        if (id.isEmpty || isRead) continue;
+
+        final isIncoming = role == 'admin'
+            ? (senderRole == 'user') // admin receives user messages
+            : (senderRole == 'admin' && (receiverEmail == email || receiverEmail == ''));
+        if (!isIncoming) continue;
+        if (senderEmail == email) continue;
+
+        await LocalNotificationService.instance.show(
+          id: 'chat_$id',
+          title: role == 'admin' ? 'Pesan baru dari $senderEmail' : 'Pesan baru dari Admin',
+          body: message.isEmpty ? 'Anda menerima pesan baru' : message,
+          payload: {
+            'route': 'chat',
+            'recipient': role,
+            'email': senderEmail,
+          },
+        );
+      }
+    } catch (_) {}
+  }
+
+  /// Show system notifications for newly-synced unread notifications.
+  Future<void> _showNewUnreadSystemNotifications() async {
+    final session = _db.getUserSession();
+    final email = session?['email']?.toString();
+    final userId = session?['id']?.toString();
+    final role = session?['role']?.toString() ?? 'user';
+
+    final all = _db.getNotifications();
+    final relevant = all.where((n) {
+      final r = n.recipient;
+      if (role == 'admin') return r == 'admin' || r == 'both';
+      if (r == 'both' || r == 'user') return true; // legacy
+      if (email != null && email.isNotEmpty && r == email) return true;
+      if (userId != null && userId.isNotEmpty && r == userId) return true;
+      return false;
+    }).where((n) => !n.isRead);
+
+    for (final n in relevant.take(10)) {
+      await LocalNotificationService.instance.show(
+        id: n.id,
+        title: n.title,
+        body: n.body,
+        payload: _payloadForNotification(n, role: role),
+      );
+    }
   }
 
   Future<void> markAsRead(String id) async {
@@ -101,6 +200,21 @@ class NotificationService extends ChangeNotifier {
     await _db.deleteNotification(id);
     _refreshUnreadCount();
     notifyListeners();
+  }
+
+  Map<String, dynamic> _payloadForNotification(NotificationModel notif, {required String role}) {
+    // Most notifications are order-related.
+    if (notif.orderId != null && notif.orderId!.isNotEmpty) {
+      return {
+        'route': 'order',
+        'orderId': notif.orderId,
+        'recipient': role,
+      };
+    }
+    return {
+      'route': 'notifications',
+      'recipient': role,
+    };
   }
 
   void _playSound() {
