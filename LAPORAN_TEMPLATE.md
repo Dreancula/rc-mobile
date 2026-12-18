@@ -119,6 +119,124 @@ Google Gemini API dimanfaatkan untuk memproses pemahaman bahasa alami dan analis
 | `notifications` | `id` (PK), `title`, `body`, `type`, `order_id`, `recipient`, `is_read`, `created_at` | Menyimpan notifikasi pesanan dan notifikasi reward referral lintas perangkat. |
 | `otp_codes` | `email`, `code`, `expires_at` | Menyimpan kode OTP 6 digit sementara (berlaku 5 menit) untuk verifikasi email. |
 
+### 3.2.1 Diagram Entity Relationship (ERD)
+
+```mermaid
+erDiagram
+    app_users ||--o{ orders : "melakukan (user_id)"
+    app_users ||--o{ complaints : "mengajukan (user_email)"
+    app_users ||--o{ vouchers : "memiliki (owner_email)"
+    app_users ||--o{ notifications : "menerima (recipient)"
+    app_users ||--o{ otp_codes : "verifikasi (email)"
+    app_users ||--o{ referral_claims : "mengundang (owner_email)"
+    app_users ||--o| referral_claims : "mengklaim (claimer_email)"
+
+    categories ||--o{ products : "mengelompokkan (category)"
+    orders ||--o{ complaints : "dikomplain (order_id)"
+    orders }o--|{ products : "memuat item (items JSONB)"
+
+    app_users {
+        text email PK
+        text id
+        text name
+        text password
+        text role
+        boolean is_active
+        boolean is_email_verified
+        double wallet_balance
+        int points
+        text referral_code UK
+        text referred_by
+        jsonb redeemed_vouchers
+    }
+
+    categories {
+        text id PK
+        text name
+        text icon_path
+    }
+
+    products {
+        text id PK
+        text name
+        double price
+        text category
+        text description
+        jsonb available_sizes
+        jsonb stock_per_size
+        boolean is_active
+    }
+
+    orders {
+        text id PK
+        text order_number
+        text user_id FK
+        jsonb items
+        double total_price
+        text payment_method
+        text status
+        text tracking_number
+        text qr_token
+        text manual_code
+        boolean is_verified
+        timestamptz warranty_expires_at
+        text return_status
+    }
+
+    complaints {
+        text id PK
+        text order_id FK
+        text order_number
+        text user_email FK
+        text description
+        jsonb photos
+        jsonb ai_triage
+        text status
+        double refund_amount
+    }
+
+    vouchers {
+        text id PK
+        text name
+        double discount_percent
+        boolean is_active
+        boolean is_point_exchange
+        int point_cost
+        text owner_email FK
+    }
+
+    referral_claims {
+        text id PK
+        text referral_code
+        text owner_email FK
+        text claimer_email UK
+        timestamptz created_at
+    }
+
+    notifications {
+        text id PK
+        text title
+        text body
+        text type
+        text order_id
+        text recipient
+        boolean is_read
+        timestamptz created_at
+    }
+
+    otp_codes {
+        text email
+        text code
+        timestamptz expires_at
+    }
+```
+
+### 3.2.2 Alur Pergerakan Data Database
+1. **Registrasi & OTP (`app_users` ↔ `otp_codes`):** Saat pengguna mendaftar, data disimpan ke `app_users` (beserta `referral_code` unik otomatis), lalu kode OTP 6 digit disimpan di `otp_codes` (berlaku 5 menit) sebelum diverifikasi.
+2. **Referral & Reward (`app_users` ↔ `referral_claims` ↔ `vouchers` ↔ `notifications`):** Ketika pengguna baru mengklaim kode referral, sistem mencatat relasi di `referral_claims` (`claimer_email` unik agar tidak bisa klaim 2x), menambah `+50 points` pada pemilik kode di `app_users`, membuat voucher 15% di `vouchers` untuk kedua pihak, serta mengirim notifikasi dua arah ke tabel `notifications`.
+3. **Katalog & Transaksi (`categories` → `products` → `orders`):** Produk dikelompokkan berdasarkan `categories`. Saat *checkout*, sistem membuat baris baru di `orders` lengkap dengan `qr_token` dan `manual_code`, serta memotong `wallet_balance` pada `app_users` jika pembayaran menggunakan Dompet Digital RC.
+4. **Garansi QR & Komplain AI (`orders` → `complaints`):** Setelah pembeli memindai QR stiker kemasan, kolom `is_verified` dan `warranty_expires_at` (+7 hari) pada `orders` diperbarui. Jika pembeli mengajukan komplain dalam masa garansi, data beserta `ai_triage` dari Gemini Vision disimpan di `complaints` yang terhubung ke `orders.id` dan `app_users.email`.
+
 ## 3.3 Alur Bisnis Utama
 
 ### A. Alur Verifikasi Penerimaan Paket & Garansi 7 Hari

@@ -141,13 +141,31 @@ class _AdminOrderScreenState extends State<AdminOrderScreen> {
           Expanded(
             child: _orders.isEmpty
                 ? Center(
-                    child: Column(
-                      mainAxisAlignment: MainAxisAlignment.center,
-                      children: [
-                        Icon(Icons.receipt_long_outlined, size: 48, color: AppColors.softGrey),
-                        const SizedBox(height: 12),
-                        const Text('Belum ada transaksi', style: TextStyle(fontSize: 16, fontWeight: FontWeight.w600, color: AppColors.pitchBlack)),
-                      ],
+                    child: Padding(
+                      padding: const EdgeInsets.all(32),
+                      child: Column(
+                        mainAxisAlignment: MainAxisAlignment.center,
+                        children: [
+                          Container(
+                            width: 88,
+                            height: 88,
+                            decoration: BoxDecoration(
+                              color: AppColors.lightGrey,
+                              borderRadius: BorderRadius.circular(24),
+                              border: Border.all(color: AppColors.borderGrey),
+                            ),
+                            child: Icon(Icons.receipt_long_outlined, size: 40, color: AppColors.softGrey),
+                          ),
+                          const SizedBox(height: 18),
+                          const Text('Belum ada transaksi', style: TextStyle(fontSize: 16, fontWeight: FontWeight.w700, color: AppColors.pitchBlack)),
+                          const SizedBox(height: 8),
+                          const Text(
+                            'Pesanan baru dari pembeli akan muncul di sini.',
+                            textAlign: TextAlign.center,
+                            style: TextStyle(fontSize: 13, color: AppColors.softGrey, height: 1.5),
+                          ),
+                        ],
+                      ),
                     ),
                   )
                 : RefreshIndicator(
@@ -166,11 +184,7 @@ class _AdminOrderScreenState extends State<AdminOrderScreen> {
   }
 
   Widget _buildCard(OrderModel order) {
-    final statusColors = {
-      OrderStatus.pending: AppColors.warning, OrderStatus.paid: AppColors.info,
-      OrderStatus.processing: AppColors.pitchBlack, OrderStatus.shipped: AppColors.pitchBlack,
-      OrderStatus.delivered: AppColors.success, OrderStatus.cancelled: AppColors.error,
-    };
+    final status = _statusStyle(order.status);
     return GestureDetector(
       onTap: () => _showDetail(order),
       child: Container(
@@ -179,11 +193,12 @@ class _AdminOrderScreenState extends State<AdminOrderScreen> {
           color: AppColors.pureWhite,
           borderRadius: BorderRadius.circular(14),
           border: Border.all(color: AppColors.borderGrey.withValues(alpha: 0.5)),
-          boxShadow: [BoxShadow(color: AppColors.pitchBlack.withValues(alpha: 0.04), blurRadius: 8, offset: const Offset(0, 2))],
+          boxShadow: [BoxShadow(color: AppColors.pitchBlack.withValues(alpha: 0.04), blurRadius: 10, offset: const Offset(0, 3))],
         ),
         child: Padding(
           padding: const EdgeInsets.all(14),
           child: Row(
+            crossAxisAlignment: CrossAxisAlignment.start,
             children: [
               Container(
                 width: 44, height: 44,
@@ -195,38 +210,70 @@ class _AdminOrderScreenState extends State<AdminOrderScreen> {
                 child: Column(
                   crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
-                    Text(order.userName, style: const TextStyle(fontSize: 14, fontWeight: FontWeight.w600, color: AppColors.pitchBlack)),
-                    const SizedBox(height: 4),
+                    Row(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Expanded(
+                          child: Text(order.userName, maxLines: 1, overflow: TextOverflow.ellipsis, style: const TextStyle(fontSize: 14, fontWeight: FontWeight.w700, color: AppColors.pitchBlack)),
+                        ),
+                        const SizedBox(width: 8),
+                        Container(
+                          padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
+                          decoration: BoxDecoration(
+                            color: status.bg,
+                            borderRadius: BorderRadius.circular(999),
+                            border: Border.all(color: status.fg.withValues(alpha: 0.15)),
+                          ),
+                          child: Text(order.status.displayName, style: TextStyle(fontSize: 10, fontWeight: FontWeight.w700, color: status.fg)),
+                        ),
+                      ],
+                    ),
+                    const SizedBox(height: 6),
                     Row(
                       children: [
+                        const Icon(Icons.inventory_2_outlined, size: 13, color: AppColors.softGrey),
+                        const SizedBox(width: 4),
                         Text('${order.items.length} item', style: const TextStyle(fontSize: 11, color: AppColors.softGrey)),
-                        const SizedBox(width: 8),
-                        Text(order.paymentMethod.displayName, style: const TextStyle(fontSize: 11, color: AppColors.softGrey)),
+                        const SizedBox(width: 10),
+                        const Icon(Icons.payments_outlined, size: 13, color: AppColors.softGrey),
+                        const SizedBox(width: 4),
+                        Expanded(child: Text(order.paymentMethod.displayName, maxLines: 1, overflow: TextOverflow.ellipsis, style: const TextStyle(fontSize: 11, color: AppColors.softGrey))),
+                      ],
+                    ),
+                    const SizedBox(height: 8),
+                    Row(
+                      children: [
+                        Text('Rp ${_f(order.totalPrice)}', style: const TextStyle(fontSize: 14, fontWeight: FontWeight.w800, color: AppColors.pitchBlack)),
+                        const Spacer(),
+                        const Text('Lihat detail', style: TextStyle(fontSize: 11, fontWeight: FontWeight.w600, color: AppColors.darkGrey)),
+                        const Icon(Icons.chevron_right_rounded, size: 15, color: AppColors.darkGrey),
                       ],
                     ),
                   ],
                 ),
-              ),
-              Column(
-                crossAxisAlignment: CrossAxisAlignment.end,
-                children: [
-                  Text('Rp ${_f(order.totalPrice)}', style: const TextStyle(fontSize: 14, fontWeight: FontWeight.w700, color: AppColors.pitchBlack)),
-                  const SizedBox(height: 4),
-                  Container(
-                    padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
-                    decoration: BoxDecoration(
-                      color: (statusColors[order.status] ?? AppColors.softGrey).withValues(alpha: 0.1),
-                      borderRadius: BorderRadius.circular(20),
-                    ),
-                    child: Text(order.status.displayName, style: TextStyle(fontSize: 10, fontWeight: FontWeight.w600, color: statusColors[order.status] ?? AppColors.softGrey)),
-                  ),
-                ],
               ),
             ],
           ),
         ),
       ),
     );
+  }
+
+  ({Color bg, Color fg}) _statusStyle(OrderStatus status) {
+    switch (status) {
+      case OrderStatus.pending:
+        return (bg: const Color(0xFFF3F4F6), fg: AppColors.darkGrey);
+      case OrderStatus.paid:
+        return (bg: const Color(0xFFE8F1FF), fg: const Color(0xFF2563EB));
+      case OrderStatus.processing:
+        return (bg: const Color(0xFFFFF7ED), fg: const Color(0xFFEA580C));
+      case OrderStatus.shipped:
+        return (bg: const Color(0xFFF5F3FF), fg: const Color(0xFF7C3AED));
+      case OrderStatus.delivered:
+        return (bg: const Color(0xFFECFDF5), fg: const Color(0xFF059669));
+      case OrderStatus.cancelled:
+        return (bg: const Color(0xFFFEF2F2), fg: const Color(0xFFDC2626));
+    }
   }
 
   String _f(double n) => n.toStringAsFixed(0).replaceAllMapped(RegExp(r'(\d)(?=(\d{3})+(?!\d))'), (m) => '${m[1]}.');

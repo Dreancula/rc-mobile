@@ -747,28 +747,46 @@ class _HistoryScreenState extends State<HistoryScreen>
 
   Widget _buildStatusBadge(OrderStatus status) {
     final text = status.displayName;
-    final isActive =
-        status != OrderStatus.delivered && status != OrderStatus.cancelled;
+    Color bg;
+    Color fg;
+    switch (status) {
+      case OrderStatus.pending:
+        bg = const Color(0xFFF3F4F6);
+        fg = AppColors.darkGrey;
+        break;
+      case OrderStatus.paid:
+        bg = const Color(0xFFE8F1FF);
+        fg = const Color(0xFF2563EB);
+        break;
+      case OrderStatus.processing:
+        bg = const Color(0xFFFFF7ED);
+        fg = const Color(0xFFEA580C);
+        break;
+      case OrderStatus.shipped:
+        bg = const Color(0xFFF5F3FF);
+        fg = const Color(0xFF7C3AED);
+        break;
+      case OrderStatus.delivered:
+        bg = const Color(0xFFECFDF5);
+        fg = const Color(0xFF059669);
+        break;
+      case OrderStatus.cancelled:
+        bg = const Color(0xFFFEF2F2);
+        fg = const Color(0xFFDC2626);
+        break;
+    }
     return Container(
-      padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
+      padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 5),
       decoration: BoxDecoration(
-        color: isActive ? AppColors.pitchBlack : AppColors.lightGrey,
-        borderRadius: BorderRadius.circular(16),
-        boxShadow: isActive
-            ? [
-                BoxShadow(
-                  color: AppColors.pitchBlack.withValues(alpha: 0.1),
-                  blurRadius: 6,
-                  offset: const Offset(0, 2),
-                ),
-              ]
-            : null,
+        color: bg,
+        borderRadius: BorderRadius.circular(999),
+        border: Border.all(color: fg.withValues(alpha: 0.15)),
       ),
       child: Text(
         text,
         style: AppTextStyles.labelSmall.copyWith(
-          fontWeight: FontWeight.w600,
-          color: isActive ? AppColors.pureWhite : AppColors.softGrey,
+          fontWeight: FontWeight.w700,
+          color: fg,
         ),
       ),
     );

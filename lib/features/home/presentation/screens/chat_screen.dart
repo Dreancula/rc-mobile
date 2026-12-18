@@ -742,6 +742,22 @@ ${jsonEncode(complaints)}
   // EMPTY STATE
   // ============================================================
   Widget _buildEmpty() {
+    final icon = _filterType == 'private'
+        ? Icons.person_outline
+        : _filterType == 'order'
+            ? Icons.receipt_long
+            : Icons.chat_outlined;
+    final title = _filterType == 'private'
+        ? 'Belum ada chat pribadi'
+        : _filterType == 'order'
+            ? 'Belum ada chat pesanan'
+            : 'Belum ada pesan';
+    final subtitle = _filterType == 'private'
+        ? 'Chat pribadi dengan admin akan muncul di sini.'
+        : _filterType == 'order'
+            ? 'Chat tentang pesanan dari admin akan muncul di sini.'
+            : 'Kirim pesan untuk bertanya atau menghubungi admin.';
+
     return Center(
       child: Padding(
         padding: const EdgeInsets.all(32),
@@ -749,41 +765,30 @@ ${jsonEncode(complaints)}
           mainAxisAlignment: MainAxisAlignment.center,
           children: [
             Container(
-              width: 80,
-              height: 80,
+              width: 88,
+              height: 88,
               decoration: BoxDecoration(
                 color: AppColors.lightGrey,
-                shape: BoxShape.circle,
+                borderRadius: BorderRadius.circular(24),
+                border: Border.all(color: AppColors.borderGrey),
               ),
-              child: Icon(
-                _filterType == 'private'
-                    ? Icons.person_outline
-                    : _filterType == 'order'
-                        ? Icons.receipt_long
-                        : Icons.chat_outlined,
-                size: 36,
-                color: AppColors.softGrey,
-              ),
+              child: Icon(icon, size: 40, color: AppColors.softGrey),
             ),
-            const SizedBox(height: 16),
+            const SizedBox(height: 18),
             Text(
-              _filterType == 'private'
-                  ? 'Belum ada chat pribadi'
-                  : _filterType == 'order'
-                      ? 'Belum ada chat pesanan'
-                      : 'Belum ada pesan',
-              style: AppTextStyles.buttonText.copyWith(
+              title,
+              style: AppTextStyles.heading4.copyWith(
+                fontWeight: FontWeight.w700,
                 color: AppColors.pitchBlack,
               ),
             ),
             const SizedBox(height: 8),
             Text(
-              _filterType == 'private'
-                  ? 'Chat pribadi dengan admin\nakan muncul di sini'
-                  : _filterType == 'order'
-                      ? 'Chat tentang pesanan\ndari admin akan muncul di sini'
-                      : 'Kirim pesan untuk bertanya\natau menghubungi admin',
-              style: AppTextStyles.labelMedium,
+              subtitle,
+              style: AppTextStyles.bodySmall.copyWith(
+                color: AppColors.softGrey,
+                height: 1.5,
+              ),
               textAlign: TextAlign.center,
             ),
           ],
@@ -867,60 +872,78 @@ ${jsonEncode(complaints)}
     // Text message
     return Align(
       alignment: isMe ? Alignment.centerRight : Alignment.centerLeft,
-      child: Container(
-        margin: const EdgeInsets.only(bottom: 8),
-        padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
+      child: ConstrainedBox(
         constraints: BoxConstraints(
-          maxWidth: MediaQuery.of(context).size.width * 0.75,
+          maxWidth: MediaQuery.of(context).size.width * 0.76,
         ),
-        decoration: BoxDecoration(
-          color: isMe ? AppColors.pitchBlack : AppColors.pureWhite,
-          borderRadius: BorderRadius.only(
-            topLeft: const Radius.circular(14),
-            topRight: const Radius.circular(14),
-            bottomLeft: isMe ? const Radius.circular(14) : Radius.zero,
-            bottomRight: isMe ? Radius.zero : const Radius.circular(14),
+        child: Container(
+          margin: const EdgeInsets.only(bottom: 8),
+          padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
+          decoration: BoxDecoration(
+            color: isMe ? AppColors.pitchBlack : AppColors.pureWhite,
+            borderRadius: BorderRadius.only(
+              topLeft: const Radius.circular(16),
+              topRight: const Radius.circular(16),
+              bottomLeft: isMe ? const Radius.circular(16) : const Radius.circular(4),
+              bottomRight: isMe ? const Radius.circular(4) : const Radius.circular(16),
+            ),
+            border: isMe
+                ? null
+                : Border.all(color: AppColors.borderGrey.withValues(alpha: 0.7)),
+            boxShadow: [
+              BoxShadow(
+                color: AppColors.pitchBlack.withValues(alpha: isMe ? 0.08 : 0.04),
+                blurRadius: 8,
+                offset: const Offset(0, 2),
+              ),
+            ],
           ),
-          boxShadow: isMe
-              ? null
-              : [
-                  BoxShadow(
-                    color: AppColors.pitchBlack.withValues(alpha: 0.04),
-                    blurRadius: 6,
-                    offset: const Offset(0, 2),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              if (!isMe) ...[
+                Text(
+                  msg.senderName,
+                  style: AppTextStyles.labelSmall.copyWith(
+                    color: AppColors.darkGrey,
+                    fontWeight: FontWeight.w700,
                   ),
-                ],
-        ),
-        child: Column(
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            if (!isMe) ...[
+                ),
+                const SizedBox(height: 4),
+              ],
               Text(
-                msg.senderName,
-                style: AppTextStyles.labelSmall.copyWith(
-                  color: AppColors.darkGrey,
+                msg.message,
+                style: AppTextStyles.priceTextSmall.copyWith(
+                  color: isMe ? AppColors.pureWhite : AppColors.pitchBlack,
+                  height: 1.35,
+                  fontSize: 14,
                 ),
               ),
-              const SizedBox(height: 4),
+              const SizedBox(height: 5),
+              Row(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  Text(
+                    _formatTime(msg.timestamp),
+                    style: AppTextStyles.caption.copyWith(
+                      fontSize: 10,
+                      color: isMe
+                          ? AppColors.pureWhite.withValues(alpha: 0.6)
+                          : AppColors.softGrey,
+                    ),
+                  ),
+                  if (isMe) ...[
+                    const SizedBox(width: 4),
+                    Icon(
+                      Icons.done_all_rounded,
+                      size: 13,
+                      color: AppColors.success,
+                    ),
+                  ],
+                ],
+              ),
             ],
-            Text(
-              msg.message,
-              style: AppTextStyles.priceTextSmall.copyWith(
-                color: isMe ? AppColors.pureWhite : AppColors.pitchBlack,
-                height: 1.3,
-              ),
-            ),
-            const SizedBox(height: 4),
-            Text(
-              _formatTime(msg.timestamp),
-              style: AppTextStyles.caption.copyWith(
-                fontSize: 10,
-                color: isMe
-                    ? AppColors.pureWhite.withValues(alpha: 0.5)
-                    : AppColors.softGrey,
-              ),
-            ),
-          ],
+          ),
         ),
       ),
     );
@@ -970,6 +993,7 @@ ${jsonEncode(complaints)}
               decoration: BoxDecoration(
                 color: AppColors.lightGrey,
                 borderRadius: BorderRadius.circular(24),
+                border: Border.all(color: AppColors.borderGrey.withValues(alpha: 0.7)),
               ),
               child: TextField(
                 controller: _msgCtrl,
